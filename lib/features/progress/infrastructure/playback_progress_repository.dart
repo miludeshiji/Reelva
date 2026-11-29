@@ -142,10 +142,9 @@ class PlaybackProgressRepository {
 
   /// 获取首页 Continue Watching 展架列表
   ///
-  /// 条件：未完播（completed = 0）且已播时长 >= 5s。
+  /// 每部作品从最近一次有效观看接续。未完播时续播原目标，剧集完播后向后找可播放的未完播正片。
   /// 排序：按 updatedAt DESC, id DESC 稳定排序，最多返回 [limit] 条。
   /// 多版本/分集回退：优先推荐 lastFile，若 lastFile 不可用则退至同目标其他可用备选，全不可用时保留标记。
-  /// 展架去重：每个作品（Work）仅保留一条最新播放记录。
   Future<List<ContinueWatchingEntry>> getContinueWatching({
     int limit = 20,
   }) async {
@@ -179,25 +178,54 @@ class PlaybackProgressRepository {
     bool continueWatchingOnly = true,
   }) => db.customSelect(
     '''
-    WITH ranked_progress AS (
+    WITH progress_entries AS (
       SELECT p.*, w.id AS library_work_id, w.title, COALESCE(w.poster_locator, w.poster_path) AS poster_path,
-        s.season_number, e.episode_number,
-        ROW_NUMBER() OVER (
-          PARTITION BY w.id ORDER BY p.updated_at DESC, p.id DESC
-        ) AS work_rank
+        w.type AS work_type, s.season_number, e.episode_number,
+        (p.completed = 1 OR (p.duration_ms > 0 AND p.position_ms >= p.duration_ms * 0.9)) AS finished
       FROM playback_progress p
       LEFT JOIN episodes e ON e.id = p.episode_id
       LEFT JOIN seasons s ON s.id = e.season_id
       JOIN works w ON w.id = p.work_id OR w.id = s.series_id
-      ${continueWatchingOnly ? '''
-      WHERE p.completed = 0 AND p.position_ms >= 5000
-        AND (p.duration_ms <= 0 OR p.position_ms < p.duration_ms * 0.9)
-      ''' : ''}
+    ),
+    ${continueWatchingOnly ? '''
+    ranked_progress AS (
+      SELECT *,
+        ROW_NUMBER() OVER (
+          PARTITION BY library_work_id ORDER BY updated_at DESC, id DESC
+        ) AS work_rank
+      FROM progress_entries
+      WHERE finished = 1 OR position_ms >= 5000
+    ), next_files AS (
+      SELECT r.*,
+        CASE WHEN r.finished = 1 AND r.work_type = 'series'
+          AND r.season_number > 0 AND r.episode_number > 0 THEN (
+          SELECT mf.id
+          FROM seasons s
+          JOIN episodes e ON e.season_id = s.id
+          JOIN media_assignments ma ON ma.episode_id = e.id
+          JOIN media_files mf ON mf.id = ma.file_id
+          JOIN media_entries me ON me.id = mf.entry_id
+          JOIN media_sources ms ON ms.id = me.source_id
+          LEFT JOIN media_files last_file ON last_file.id = r.last_file_id
+          LEFT JOIN media_entries last_entry ON last_entry.id = last_file.entry_id
+          LEFT JOIN playback_progress p ON p.target_type = 'episode' AND p.target_id = e.id
+          WHERE s.series_id = r.library_work_id AND s.season_number > 0 AND e.episode_number > 0
+            AND (s.season_number, e.episode_number) > (r.season_number, r.episode_number)
+            AND (p.id IS NULL OR (p.completed = 0 AND (p.duration_ms <= 0 OR p.position_ms < p.duration_ms * 0.9)))
+            AND me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0 AND mf.parse_state != 'extra'
+          ORDER BY s.season_number, e.episode_number, (mf.id = p.last_file_id) DESC,
+            (me.source_id = last_entry.source_id) DESC, ma.preferred DESC, me.name ASC, mf.id ASC
+          LIMIT 1
+        ) END AS next_file_id
+      FROM ranked_progress r
+      WHERE r.work_rank = 1
     ), recent AS (
-      SELECT * FROM ranked_progress
-      ${continueWatchingOnly ? 'WHERE work_rank = 1' : ''}
+      SELECT * FROM next_files
+      WHERE finished = 0 OR next_file_id IS NOT NULL
       ORDER BY updated_at DESC, id DESC ${limit == null ? '' : 'LIMIT ?'}
-    ), ranked_files AS (
+    )
+    ''' : 'recent AS (SELECT *, NULL AS next_file_id FROM progress_entries)'},
+    ranked_files AS (
       SELECT r.id AS progress_id, mf.id AS file_id,
         (me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0) AS is_available,
         ROW_NUMBER() OVER (
@@ -210,11 +238,24 @@ class PlaybackProgressRepository {
       JOIN media_files mf ON mf.id = ma.file_id
       JOIN media_entries me ON me.id = mf.entry_id
       JOIN media_sources ms ON ms.id = me.source_id
+      WHERE r.next_file_id IS NULL
     )
-    SELECT r.*, COALESCE(f.file_id, r.last_file_id) AS chosen_file_id,
-      COALESCE(f.is_available, 0) AS is_available
+    SELECT r.id, r.title, r.library_work_id, r.poster_path, r.completed, r.updated_at,
+      CASE WHEN r.next_file_id IS NULL THEN r.position_ms
+           WHEN p.position_ms >= 5000 THEN p.position_ms ELSE 0 END AS position_ms,
+      CASE WHEN r.next_file_id IS NULL THEN r.duration_ms
+           WHEN p.position_ms >= 5000 THEN p.duration_ms ELSE 0 END AS duration_ms,
+      COALESCE(s.season_number, r.season_number) AS season_number,
+      COALESCE(e.episode_number, r.episode_number) AS episode_number,
+      COALESCE(r.next_file_id, f.file_id, r.last_file_id) AS chosen_file_id,
+      CASE WHEN r.next_file_id IS NOT NULL THEN 1 ELSE COALESCE(f.is_available, 0) END AS is_available,
+      r.next_file_id IS NOT NULL AS is_next_episode
     FROM recent r
     LEFT JOIN ranked_files f ON f.progress_id = r.id AND f.file_rank = 1
+    LEFT JOIN media_assignments ma ON ma.file_id = r.next_file_id
+    LEFT JOIN episodes e ON e.id = ma.episode_id
+    LEFT JOIN seasons s ON s.id = e.season_id
+    LEFT JOIN playback_progress p ON p.target_type = 'episode' AND p.target_id = e.id
     ORDER BY r.updated_at DESC, r.id DESC
     ''',
     variables: [if (limit != null) Variable.withInt(limit)],
@@ -241,6 +282,7 @@ class PlaybackProgressRepository {
         seasonNumber: row.readNullable<int>('season_number'),
         episodeNumber: row.readNullable<int>('episode_number'),
         available: row.read<int>('is_available') == 1,
+        isNextEpisode: row.read<int>('is_next_episode') == 1,
       );
 
   PlaybackProgress _toPlaybackProgress(PlaybackProgressData row) {

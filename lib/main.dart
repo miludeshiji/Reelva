@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reelva/app/app.dart';
 import 'package:reelva/app/desktop_preferences.dart';
 import 'package:reelva/app/desktop_window_controller.dart';
+import 'package:reelva/app/external_video_open.dart';
+import 'package:reelva/app/router.dart';
 import 'package:reelva/core/errors/error_handling.dart';
 import 'package:reelva/core/logging/app_logger.dart';
 import 'package:reelva/core/logging/app_log_store.dart';
@@ -30,7 +32,7 @@ void _registerLicenses() {
   });
 }
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   _registerLicenses();
   installErrorHandling();
@@ -66,6 +68,9 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        externalVideoOpenProvider.overrideWithValue(
+          ExternalVideoOpen(arguments),
+        ),
         desktopPreferencesStoreProvider.overrideWithValue(
           desktopPreferencesStore,
         ),

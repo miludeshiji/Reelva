@@ -17,6 +17,9 @@ class PlaybackPlaylistEntry {
   final int? seasonNumber;
   final int? episodeNumber;
 
+  bool get isRegularEpisode =>
+      (seasonNumber ?? 1) > 0 && (episodeNumber ?? 0) > 0;
+
   String? get episodeLabel => episodeNumber == null
       ? null
       : '第 ${seasonNumber ?? 1} 季 · 第 $episodeNumber 集';

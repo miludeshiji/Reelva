@@ -11,7 +11,7 @@ import '../../sources/application/source_providers.dart';
 /// 跨设备同步设置卡片
 ///
 /// 遵循 M6 规范：
-/// - 默认禁用，手动点击「立即同步」执行增量同步；
+/// - 自动同步观看进度默认关闭，「立即同步」仍执行全量范围的增量同步；
 /// - 密码绝不预填回显；仅当端点与用户名均保持不变时，留空密码才沿用原有密码；
 /// - 错误信息白名单脱敏，严禁暴露认证头或远程敏感数据；
 /// - 响应式排版：兼容 320px 小屏及 1.5x 文字缩放无溢出；
@@ -31,6 +31,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
   final TextEditingController _encryptionController = TextEditingController();
 
   bool _obscurePassword = true;
+  bool _autoSyncProgress = false;
   String? _localValidationError;
   bool _bindingSource = false;
 
@@ -41,6 +42,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     if (config != null) {
       _endpointController.text = config.endpoint.toString();
       _usernameController.text = config.username;
+      _autoSyncProgress = config.autoSyncProgress;
       // 密码从不预填充，确保凭据安全
       _passwordController.clear();
     }
@@ -111,6 +113,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         encryptionPassword: encryptionInput.isNotEmpty
             ? encryptionInput
             : (isSameIdentity ? existingConfig.encryptionPassword : ''),
+        autoSyncProgress: _autoSyncProgress,
       );
       await ref
           .read(syncControllerProvider.notifier)
@@ -154,6 +157,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       _encryptionController.clear();
 
       if (mounted) {
+        setState(() => _autoSyncProgress = false);
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('已禁用并清除同步配置')));
       }
@@ -214,6 +218,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       final prevConfig = previous?.value;
       final nextConfig = next.value;
       if (prevConfig != nextConfig) {
+        _autoSyncProgress = nextConfig?.autoSyncProgress ?? false;
         if (nextConfig != null) {
           _endpointController.text = nextConfig.endpoint.toString();
           _usernameController.text = nextConfig.username;
@@ -468,9 +473,18 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
             ),
             const SizedBox(height: 8),
             Text(
-              '配置、凭据与影视库索引都会同步。未设置密码时明文保存；'
+              '「立即同步」也会同步配置、凭据与影视库索引。未设置密码时明文保存；'
               '设置后加密，各设备使用相同密码。',
               style: theme.textTheme.bodySmall,
+            ),
+            GlassSwitchTile(
+              key: const Key('sync_auto_progress'),
+              title: const Text('自动同步观看进度'),
+              subtitle: const Text('退出播放后上传，启动或回到前台时同步。'),
+              value: _autoSyncProgress,
+              onChanged: isBusy || configAsync.isLoading
+                  ? null
+                  : (value) => setState(() => _autoSyncProgress = value),
             ),
 
             // 错误信息展示

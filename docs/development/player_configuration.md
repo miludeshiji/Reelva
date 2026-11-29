@@ -7,6 +7,7 @@ Reelva 参考独立 mpv 配置中的画质、缓存、音频与字幕偏好，�
 | 设置 | Windows 默认值 | Android 默认值 | libmpv 对应选项 |
 | --- | --- | --- | --- |
 | 默认倍速 / 长按倍速 | 1× / 3× | 相同 | 通过播放引擎设置 `speed`，长按松开后恢复原速 |
+| 自动连播下一集 | 开启 | 开启 | 由播放页在正片自然播完时按影视库播放列表接续 |
 | 硬件解码 | 自动 | 沿用 media_kit 平台自动选择 | `VideoControllerConfiguration.hwdec`；关闭时 `no` |
 | 高质量缩放 | 开启 | 关闭 | 高质量使用 `scale=ewa_lanczossharp`、`dscale=mitchell`、`cscale=catmull_rom`，并开启正确降采样、线性降采样和 sigmoid 放大；关闭时使用 bilinear |
 | 去色带 | 开启 | 关闭 | `deband` |

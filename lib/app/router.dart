@@ -1,7 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:reelva/app/external_video_open.dart';
 import 'package:reelva/app/shell_page.dart';
+import 'package:reelva/core/logging/app_logger.dart';
 import 'package:reelva/features/home/home_page.dart';
 import 'package:reelva/features/library/library_page.dart';
 import 'package:reelva/features/library/presentation/work_details_page.dart';
@@ -20,7 +25,13 @@ import 'package:reelva/features/sources/sources_page.dart';
 import 'package:reelva/features/sources/source_files_page.dart';
 import 'package:reelva/shared/widgets/empty_state_view.dart';
 
-GoRouter createRouter({String initialLocation = '/'}) {
+GoRouter createRouter({String initialLocation = '/'}) =>
+    _createRouter(initialLocation: initialLocation);
+
+GoRouter _createRouter({
+  String initialLocation = '/',
+  ValueListenable<_ExternalPlayerVideo?>? externalPlayerVideo,
+}) {
   return GoRouter(
     initialLocation: initialLocation,
     routes: [
@@ -183,7 +194,16 @@ GoRouter createRouter({String initialLocation = '/'}) {
           final initialResource = extra is PlaybackResource ? extra : null;
           return _buildMaterialPage(
             state,
-            PlayerPage(initialResource: initialResource),
+            externalPlayerVideo == null
+                ? PlayerPage(initialResource: initialResource)
+                : ValueListenableBuilder(
+                    valueListenable: externalPlayerVideo,
+                    builder: (context, video, child) => PlayerPage(
+                      initialResource: video?.pageKey == state.pageKey
+                          ? video!.resource
+                          : initialResource,
+                    ),
+                  ),
           );
         },
       ),
@@ -215,10 +235,52 @@ MaterialPage<void> _buildMaterialPage(GoRouterState state, Widget child) {
   );
 }
 
+class _ExternalPlayerVideo {
+  const _ExternalPlayerVideo(this.pageKey, this.resource);
+
+  final ValueKey<String> pageKey;
+  final PlaybackResource resource;
+}
+
+final externalVideoOpenProvider = Provider<ExternalVideoOpen?>((ref) => null);
+
 final routerProvider = Provider<GoRouter>((ref) {
-  final router = createRouter();
+  final externalOpen = ref.watch(externalVideoOpenProvider);
+  final playerVideo = externalOpen == null
+      ? null
+      : ValueNotifier<_ExternalPlayerVideo?>(null);
+  final router = _createRouter(externalPlayerVideo: playerVideo);
+  ref.onDispose(router.dispose);
+  if (playerVideo == null || externalOpen == null) return router;
+
+  router.routerDelegate.addListener(() {
+    final page = router.routerDelegate.currentConfiguration.lastOrNull;
+    if (playerVideo.value != null &&
+        playerVideo.value!.pageKey != page?.pageKey) {
+      playerVideo.value = null;
+    }
+  });
+  StreamSubscription<PlaybackResource>? requests;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!ref.mounted) return;
+    requests = externalOpen.requests.listen(
+      (resource) {
+        final page = router.routerDelegate.currentConfiguration.lastOrNull;
+        if (page?.route.path == '/player') {
+          // Preserve the existing route, including callers awaiting its pop.
+          playerVideo.value = _ExternalPlayerVideo(page!.pageKey, resource);
+        } else {
+          unawaited(router.push<void>('/player', extra: resource));
+        }
+      },
+      onError: (Object error, StackTrace stack) {
+        AppLogger.instance.error('接收外部视频失败', error: error, stackTrace: stack);
+      },
+    );
+  });
   ref.onDispose(() {
-    router.dispose();
+    unawaited(requests?.cancel());
+    playerVideo.dispose();
   });
   return router;
 });

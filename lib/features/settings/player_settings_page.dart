@@ -181,6 +181,14 @@ class _PlayerSettingsPageState extends ConsumerState<PlayerSettingsPage> {
             const Text('修改后自动保存。'),
             const SizedBox(height: 16),
             _section('播放', [
+              _toggle(
+                key: 'player_setting_auto_play_next_episode',
+                title: '自动连播下一集',
+                value: _settings.autoPlayNextEpisode,
+                onChanged: (value) => _save(
+                  (settings) => settings.copyWith(autoPlayNextEpisode: value),
+                ),
+              ),
               _choice(
                 key: 'player_setting_default_playback_rate',
                 label: '默认倍速',

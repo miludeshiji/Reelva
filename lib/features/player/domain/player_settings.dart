@@ -36,6 +36,7 @@ class PlayerSettings {
   const PlayerSettings({
     this.defaultPlaybackRate = 1.0,
     this.holdPlaybackRate = 3.0,
+    this.autoPlayNextEpisode = true,
     this.hardwareDecoding = true,
     this.highQualityRendering = false,
     this.deband = false,
@@ -72,6 +73,7 @@ class PlayerSettings {
 
   final double defaultPlaybackRate;
   final double holdPlaybackRate;
+  final bool autoPlayNextEpisode;
   final bool hardwareDecoding;
   final bool highQualityRendering;
   final bool deband;
@@ -95,6 +97,7 @@ class PlayerSettings {
   PlayerSettings copyWith({
     double? defaultPlaybackRate,
     double? holdPlaybackRate,
+    bool? autoPlayNextEpisode,
     bool? hardwareDecoding,
     bool? highQualityRendering,
     bool? deband,
@@ -117,6 +120,7 @@ class PlayerSettings {
   }) => PlayerSettings(
     defaultPlaybackRate: defaultPlaybackRate ?? this.defaultPlaybackRate,
     holdPlaybackRate: holdPlaybackRate ?? this.holdPlaybackRate,
+    autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
     hardwareDecoding: hardwareDecoding ?? this.hardwareDecoding,
     highQualityRendering: highQualityRendering ?? this.highQualityRendering,
     deband: deband ?? this.deband,
@@ -141,6 +145,7 @@ class PlayerSettings {
   Map<String, Object> toJson() => {
     'defaultPlaybackRate': defaultPlaybackRate,
     'holdPlaybackRate': holdPlaybackRate,
+    'autoPlayNextEpisode': autoPlayNextEpisode,
     'hardwareDecoding': hardwareDecoding,
     'highQualityRendering': highQualityRendering,
     'deband': deband,
@@ -169,6 +174,7 @@ class PlayerSettings {
     final settings = defaults.copyWith(
       defaultPlaybackRate: (json['defaultPlaybackRate'] as num?)?.toDouble(),
       holdPlaybackRate: (json['holdPlaybackRate'] as num?)?.toDouble(),
+      autoPlayNextEpisode: json['autoPlayNextEpisode'] as bool?,
       hardwareDecoding: json['hardwareDecoding'] as bool?,
       highQualityRendering: json['highQualityRendering'] as bool?,
       deband: json['deband'] as bool?,

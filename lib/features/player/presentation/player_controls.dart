@@ -34,6 +34,8 @@ class PlayerControls extends StatefulWidget {
     this.onAdjustSubtitle,
     this.onPreviousEpisode,
     this.onNextEpisode,
+    this.onReplay,
+    this.onSeek,
     this.onShowPlaylist,
     this.playlistAnchorKey,
     this.onShowDanmaku,
@@ -51,6 +53,8 @@ class PlayerControls extends StatefulWidget {
   final VoidCallback? onAdjustSubtitle;
   final VoidCallback? onPreviousEpisode;
   final VoidCallback? onNextEpisode;
+  final VoidCallback? onReplay;
+  final ValueChanged<Duration>? onSeek;
   final VoidCallback? onShowPlaylist;
   final GlobalKey? playlistAnchorKey;
   final VoidCallback? onShowDanmaku;
@@ -116,10 +120,12 @@ class _PlayerControlsState extends State<PlayerControls> {
         icon: const Icon(Icons.replay_rounded),
         tooltip: '重新播放',
         style: style,
-        onPressed: () async {
-          await engine.seek(Duration.zero);
-          await engine.play();
-        },
+        onPressed:
+            widget.onReplay ??
+            () async {
+              await engine.seek(Duration.zero);
+              await engine.play();
+            },
       );
     }
 
@@ -211,6 +217,7 @@ class _PlayerControlsState extends State<PlayerControls> {
         snapshot.status != PlaybackStatus.error &&
         snapshot.status != PlaybackStatus.resolving &&
         snapshot.status != PlaybackStatus.opening;
+    final seek = widget.onSeek ?? engine.seek;
     final displayPosMs = _dragPositionMs ?? currentPosMs;
     final displayPosText = formatDuration(
       Duration(milliseconds: displayPosMs.round()),
@@ -238,7 +245,7 @@ class _PlayerControlsState extends State<PlayerControls> {
       onChangeEnd: isSeekEnabled
           ? (value) {
               setState(() => _dragPositionMs = null);
-              engine.seek(Duration(milliseconds: value.round()));
+              seek(Duration(milliseconds: value.round()));
               widget.onInteractionChanged?.call(false);
             }
           : null,
@@ -278,9 +285,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                 ? () {
                     final target =
                         snapshot.position - const Duration(seconds: 10);
-                    engine.seek(
-                      target < Duration.zero ? Duration.zero : target,
-                    );
+                    seek(target < Duration.zero ? Duration.zero : target);
                   }
                 : null,
           ),
@@ -294,7 +299,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                 ? () {
                     final target =
                         snapshot.position + const Duration(seconds: 10);
-                    engine.seek(
+                    seek(
                       target > snapshot.duration ? snapshot.duration : target,
                     );
                   }

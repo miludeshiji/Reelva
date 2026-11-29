@@ -16,6 +16,7 @@ class ProgressPlayerEngine implements PlayerEngine {
     required this._inner,
     required PlaybackProgressRepository progressRepository,
     DateTime Function()? clock,
+    this._onExitWithSavedProgress,
     this._throttleInterval = const Duration(seconds: 10),
   }) : _repository = progressRepository,
        _clock = clock ?? DateTime.now {
@@ -25,6 +26,7 @@ class ProgressPlayerEngine implements PlayerEngine {
   final PlayerEngine _inner;
   final PlaybackProgressRepository _repository;
   final DateTime Function() _clock;
+  final void Function()? _onExitWithSavedProgress;
   final Duration _throttleInterval;
   late final StreamSubscription<PlaybackSnapshot> _subscription;
   final _snapshots = StreamController<PlaybackSnapshot>.broadcast();
@@ -308,7 +310,12 @@ class ProgressPlayerEngine implements PlayerEngine {
   Future<void> _dispose(Future<void> save) async {
     await _subscription.cancel();
     try {
-      await Future.wait([_inner.dispose(), save]);
+      await Future.wait([
+        _inner.dispose(),
+        save.then((_) {
+          if (_lastWritten != null) _onExitWithSavedProgress?.call();
+        }),
+      ]);
     } finally {
       await _snapshots.close();
     }

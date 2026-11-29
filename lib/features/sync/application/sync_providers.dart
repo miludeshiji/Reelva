@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/logging/app_logger.dart';
 import '../../sources/application/source_providers.dart';
 import '../../player/application/player_settings_provider.dart';
 import '../../metadata/application/metadata_providers.dart';
@@ -149,19 +150,61 @@ class SyncState {
       'SyncState(running: $running, configuring: $configuring, report: $report, error: $error)';
 }
 
+enum ProgressSyncTrigger { playbackExit, foreground }
+
 /// 同步业务控制器
 ///
-/// 管理手动同步触发、配置更新与服务禁用：
-/// - 同步或配置写入进行中严禁相互竞争（isBusy 保护）；
-/// - 单飞机制：同步函数立即同步设定 running 并复用活跃 Future；
-/// - 端点发生变化时，先重置传输层同步记账（resetTransport），保留本地历史/媒体；再持久化新配置；
-/// - 禁用时清除安全存储配置，不再执行任何网络同步。
+/// 手动同步、自动进度同步与配置写入共用同一发件箱和游标，顺序执行。
 class SyncController extends Notifier<SyncState> {
   Future<SyncReport>? _activeSync;
+  Future<void>? _activeProgressSync;
+  ProgressSyncTrigger? _pendingProgressSync;
 
   @override
   SyncState build() {
     return const SyncState();
+  }
+
+  void requestProgressSync(ProgressSyncTrigger trigger) {
+    if (_pendingProgressSync != ProgressSyncTrigger.foreground) {
+      _pendingProgressSync = trigger;
+    }
+    _startPendingProgressSync();
+  }
+
+  void _startPendingProgressSync() {
+    final trigger = _pendingProgressSync;
+    if (trigger == null ||
+        !ref.mounted ||
+        _activeSync != null ||
+        _activeProgressSync != null ||
+        state.isBusy) {
+      return;
+    }
+
+    _pendingProgressSync = null;
+    _activeProgressSync = _syncProgress(trigger).whenComplete(() {
+      _activeProgressSync = null;
+      _startPendingProgressSync();
+    });
+  }
+
+  Future<void> _syncProgress(ProgressSyncTrigger trigger) async {
+    try {
+      final config = await ref.read(syncConfigurationStoreProvider).read();
+      if (!ref.mounted || config == null || !config.autoSyncProgress) return;
+      await SyncService.progressOnly(
+        repository: ref.read(syncRepositoryProvider),
+        transport: ref.read(syncTransportProvider(config)),
+        uploadOnly: trigger == ProgressSyncTrigger.playbackExit,
+      ).synchronize();
+    } catch (error) {
+      // 网络失败保留发件箱，下次自动或手动触发时继续。
+      AppLogger.instance.warning(
+        '自动同步观看进度失败：${_sanitizeError(error)}',
+        module: '同步',
+      );
+    }
   }
 
   /// 执行手动同步流程
@@ -183,6 +226,7 @@ class SyncController extends Notifier<SyncState> {
 
     final future = _doSynchronize().whenComplete(() {
       _activeSync = null;
+      _startPendingProgressSync();
     });
     _activeSync = future;
     return future;
@@ -190,6 +234,7 @@ class SyncController extends Notifier<SyncState> {
 
   Future<SyncReport> _doSynchronize() async {
     try {
+      if (_activeProgressSync case final active?) await active;
       final store = ref.read(syncConfigurationStoreProvider);
       final config = await store.read();
       if (config == null) {
@@ -227,6 +272,7 @@ class SyncController extends Notifier<SyncState> {
     final repository = ref.read(syncRepositoryProvider);
 
     try {
+      if (_activeProgressSync case final active?) await active;
       final existing = await store.read();
       final endpointChanged = existing?.endpoint != configuration.endpoint;
 
@@ -245,6 +291,8 @@ class SyncController extends Notifier<SyncState> {
         rethrow;
       }
       throw SyncException(safeMessage);
+    } finally {
+      _startPendingProgressSync();
     }
   }
 
@@ -263,6 +311,7 @@ class SyncController extends Notifier<SyncState> {
     final store = ref.read(syncConfigurationStoreProvider);
 
     try {
+      if (_activeProgressSync case final active?) await active;
       await store.delete();
       ref.invalidate(syncConfigurationProvider);
       state = const SyncState();
@@ -273,6 +322,8 @@ class SyncController extends Notifier<SyncState> {
         rethrow;
       }
       throw SyncException(safeMessage);
+    } finally {
+      _startPendingProgressSync();
     }
   }
 

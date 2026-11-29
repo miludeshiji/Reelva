@@ -11,6 +11,7 @@ class SyncConfiguration {
     this.username = '',
     this.password = '',
     this.encryptionPassword = '',
+    this.autoSyncProgress = false,
   }) : endpoint = validateEndpoint(endpoint);
 
   /// WebDAV 同步服务根端点 URL（严格以 / 结尾）
@@ -24,6 +25,9 @@ class SyncConfiguration {
 
   /// 独立于 WebDAV 登录密码；留空使用普通 JSON，填写后加密配置与索引。
   final String encryptionPassword;
+
+  /// 仅本机生效，旧配置缺少此字段时继续使用手动同步。
+  final bool autoSyncProgress;
 
   /// 校验并规整同步根端点 URL
   static Uri validateEndpoint(Uri uri) {
@@ -86,11 +90,17 @@ class SyncConfiguration {
           endpoint == other.endpoint &&
           username == other.username &&
           password == other.password &&
-          encryptionPassword == other.encryptionPassword;
+          encryptionPassword == other.encryptionPassword &&
+          autoSyncProgress == other.autoSyncProgress;
 
   @override
-  int get hashCode =>
-      Object.hash(endpoint, username, password, encryptionPassword);
+  int get hashCode => Object.hash(
+    endpoint,
+    username,
+    password,
+    encryptionPassword,
+    autoSyncProgress,
+  );
 }
 
 /// 同步配置安全持久化存储
@@ -125,6 +135,7 @@ class SyncConfigurationStore {
         username: username,
         password: password,
         encryptionPassword: (decoded['encryptionPassword'] as String?) ?? '',
+        autoSyncProgress: decoded['autoSyncProgress'] == true,
       );
     } on SyncException {
       rethrow;
@@ -141,6 +152,7 @@ class SyncConfigurationStore {
         'username': config.username,
         'password': config.password,
         'encryptionPassword': config.encryptionPassword,
+        'autoSyncProgress': config.autoSyncProgress,
       });
       await _storage.write(key: _storageKey, value: payload);
     } on SyncException {

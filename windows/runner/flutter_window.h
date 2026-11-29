@@ -5,10 +5,12 @@
 #include <imm.h>
 
 #include <flutter/dart_project.h>
+#include <flutter/event_channel.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
 #include <memory>
+#include <string>
 
 #include "win32_window.h"
 
@@ -28,8 +30,16 @@ class FlutterWindow : public Win32Window {
 
  private:
   void SetImeEnabled(bool enabled);
+  void HandleVideoDrop(WPARAM wparam);
+  static LRESULT CALLBACK HandleViewMessage(HWND hwnd, UINT message,
+                                            WPARAM wparam, LPARAM lparam,
+                                            UINT_PTR subclass_id,
+                                            DWORD_PTR window);
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> input_channel_;
+  std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> video_channel_;
+  std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> video_events_;
+  std::string pending_video_path_;
   HIMC saved_ime_context_ = nullptr;
   bool ime_disabled_ = false;
 

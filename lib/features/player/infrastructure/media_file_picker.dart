@@ -40,27 +40,37 @@ class MediaFilePicker {
   final TargetPlatform? platformOverride;
   final OpenFilePicker? openFilePicker;
 
-  static const List<XTypeGroup> _videoTypeGroups = [
-    XTypeGroup(
-      label: 'video',
-      extensions: <String>[
-        'mp4',
-        'mkv',
-        'avi',
-        'mov',
-        'webm',
-        'flv',
-        'wmv',
-        'm4v',
-        'ts',
-        'm2ts',
-        'mpg',
-        'mpeg',
-        '3gp',
-        'rmvb',
-      ],
-    ),
+  static const videoExtensions = [
+    'mp4',
+    'mkv',
+    'avi',
+    'mov',
+    'webm',
+    'flv',
+    'wmv',
+    'm4v',
+    'ts',
+    'm2ts',
+    'mpg',
+    'mpeg',
+    '3gp',
+    'rmvb',
   ];
+  static const _videoTypeGroups = [
+    XTypeGroup(label: 'video', extensions: videoExtensions),
+  ];
+
+  static PlaybackResource windowsVideoResource(
+    String path, {
+    String fallbackName = '视频',
+  }) {
+    final uri = Uri.file(path, windows: true);
+    final segments = uri.pathSegments;
+    final basename = segments.isNotEmpty && segments.last.isNotEmpty
+        ? segments.last
+        : (fallbackName.isNotEmpty ? fallbackName : '视频');
+    return PlaybackResource(uri: uri, displayName: basename);
+  }
 
   /// 打开平台对应的媒体文件选择对话框
   ///
@@ -126,12 +136,7 @@ class MediaFilePicker {
       if (file == null) {
         return null;
       }
-      final fileUri = Uri.file(file.path, windows: true);
-      final segments = fileUri.pathSegments;
-      final basename = segments.isNotEmpty && segments.last.isNotEmpty
-          ? segments.last
-          : (file.name.isNotEmpty ? file.name : '视频');
-      return PlaybackResource(uri: fileUri, displayName: basename);
+      return windowsVideoResource(file.path, fallbackName: file.name);
     } on MediaPickerException {
       rethrow;
     } on PlatformException catch (e) {

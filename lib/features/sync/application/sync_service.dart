@@ -22,15 +22,22 @@ class SyncService {
     required this.repository,
     required this.transport,
     this.applicationSync,
-  });
+  }) : _uploadOnly = false;
+
+  SyncService.progressOnly({
+    required this.repository,
+    required this.transport,
+    required this._uploadOnly,
+  }) : applicationSync = null;
 
   final SyncRepository repository;
   final SyncTransport transport;
   final ApplicationSyncService? applicationSync;
+  final bool _uploadOnly;
 
   Future<SyncReport>? _activeSync;
 
-  /// 执行一次完整的双向增量同步
+  /// 执行一次增量同步
   Future<SyncReport> synchronize() {
     if (_activeSync != null) {
       return _activeSync!;
@@ -65,8 +72,12 @@ class SyncService {
   }
 
   Future<SyncReport> _doSynchronize() async {
-    AppLogger.instance.info('同步应用配置与影视库索引', module: '同步');
-    final configurationApplied = await applicationSync?.synchronize() ?? 0;
+    var configurationApplied = 0;
+    final configSync = applicationSync;
+    if (configSync != null) {
+      AppLogger.instance.info('同步应用配置与影视库索引', module: '同步');
+      configurationApplied = await configSync.synchronize();
+    }
     // 1. 捕获本地最新变更至出站待同步记录
     await repository.captureLocalChanges();
 
@@ -83,41 +94,32 @@ class SyncService {
       uploadedRecords += batch.records.length;
     }
 
-    // 3. 列出远程批次并读取本地各设备游标
-    final remoteBatches = await transport.listBatches();
-    AppLogger.instance.info(
-      '下载并合并观看进度：远端批次=${remoteBatches.length}',
-      module: '同步',
-    );
-    final cursors = await repository.readCursors();
-
-    // 4. 游标增量过滤：仅保留序号大于本地已持久化游标的批次
-    final eligibleBatches = remoteBatches.where((b) {
-      final lastSeq = cursors[b.deviceId] ?? 0;
-      return b.sequence > lastSeq;
-    }).toList();
-
-    // 5. 确定性排序：先按设备标识升序，同设备严格按序列号递增应用
-    eligibleBatches.sort((a, b) {
-      final c = a.deviceId.compareTo(b.deviceId);
-      if (c != 0) return c;
-      return a.sequence.compareTo(b.sequence);
-    });
-
-    // 6. 下载并合入远端批次
     int downloadedRecords = 0;
     int appliedCount = 0;
+    if (!_uploadOnly) {
+      final remoteBatches = await transport.listBatches();
+      AppLogger.instance.info(
+        '下载并合并观看进度：远端批次=${remoteBatches.length}',
+        module: '同步',
+      );
+      final cursors = await repository.readCursors();
+      final eligibleBatches = remoteBatches.where((b) {
+        final lastSeq = cursors[b.deviceId] ?? 0;
+        return b.sequence > lastSeq;
+      }).toList();
+      eligibleBatches.sort((a, b) {
+        final c = a.deviceId.compareTo(b.deviceId);
+        if (c != 0) return c;
+        return a.sequence.compareTo(b.sequence);
+      });
 
-    for (final remoteBatch in eligibleBatches) {
-      final batch = await transport.download(remoteBatch);
-      downloadedRecords += batch.records.length;
-      final count = await repository.acceptBatch(batch);
-      appliedCount += count;
+      for (final remoteBatch in eligibleBatches) {
+        final batch = await transport.download(remoteBatch);
+        downloadedRecords += batch.records.length;
+        appliedCount += await repository.acceptBatch(batch);
+      }
+      appliedCount += await repository.applyPending();
     }
-
-    // 7. 尝试将积压的 pending 记录应用到新近匹配 TMDB 的本地条目
-    final pendingApplied = await repository.applyPending();
-    appliedCount += pendingApplied;
 
     // 8. 统计当前等待匹配与纯本地记录总数
     final pendingCount = await repository.pendingCount();

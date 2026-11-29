@@ -17,7 +17,7 @@ import 'application/home_providers.dart';
 ///
 /// 特性：
 /// 1. 展示「继续观看 (Continue Watching)」与「最近添加 (Recently Added)」两大展架；
-/// 2. 继续观看卡片支持显示播放进度、季集信息、断点秒数，并提供一键续播；
+/// 2. 继续观看卡片提供断点续播或播放下一集，显示对应季集和进度；
 /// 3. 具备防重复点击与播放地址解析失败的安全重试能力；若文件离线或不可用，安全导向作品详情恢复；
 /// 4. 最近添加展示创建时间倒序的作品（去重多版本，一作品一卡片），点击跳转作品详情；
 /// 5. 媒体库全空时保留前往媒体源的 CTA 引导；
@@ -562,6 +562,10 @@ class _HomePageState extends ConsumerState<HomePage> {
         : '上次看到 ${_formatDuration(entry.position)}';
     final overview = work?.overview?.trim();
     final canResume = entry != null && entry.available && entry.fileId != null;
+    final playLabel = entry?.isNextEpisode == true ? '播放下一集' : '继续播放';
+    final playTooltip = entry?.isNextEpisode == true
+        ? '播放$title的下一集'
+        : '继续播放$title';
     final isResolving =
         entry != null &&
         entry.fileId != null &&
@@ -707,7 +711,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                               : canResume
                               ? Icons.play_arrow_rounded
                               : Icons.arrow_forward_rounded,
-                          tooltip: canResume ? '继续播放$title' : '查看$title的作品详情',
+                          tooltip: canResume ? playTooltip : '查看$title的作品详情',
                           onPressed: _resolvingFileId != null
                               ? null
                               : () {
@@ -732,7 +736,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                                     Text('准备播放'),
                                   ],
                                 )
-                              : Text(canResume ? '继续播放' : '查看详情'),
+                              : Text(canResume ? playLabel : '查看详情'),
                         ),
                       ),
                     ],
@@ -848,11 +852,14 @@ class _HomePageState extends ConsumerState<HomePage> {
   }) {
     final isResolving =
         _resolvingFileId == entry.fileId && entry.fileId != null;
+    final nextFromStart =
+        entry.isNextEpisode && entry.position == Duration.zero;
     final String episodeSubtitle;
     if (entry.seasonNumber != null || entry.episodeNumber != null) {
       final s = entry.seasonNumber != null ? 'S${entry.seasonNumber} ' : '';
       final e = entry.episodeNumber != null ? 'E${entry.episodeNumber}' : '';
-      episodeSubtitle = '$s$e · ${_formatDuration(entry.position)}';
+      final status = nextFromStart ? '下一集' : _formatDuration(entry.position);
+      episodeSubtitle = '$s$e · $status';
     } else {
       episodeSubtitle =
           '${_formatDuration(entry.position)} / ${_formatDuration(entry.duration)}';
@@ -887,7 +894,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                     Center(
                       child: Tooltip(
                         message: entry.available
-                            ? '继续播放${entry.title}'
+                            ? entry.isNextEpisode
+                                  ? '播放${entry.title}的下一集'
+                                  : '继续播放${entry.title}'
                             : '打开作品详情以恢复媒体文件',
                         child: Material(
                           color: Colors.white.withValues(alpha: 0.9),
@@ -999,15 +1008,16 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ],
               ),
             ),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(ReelvaDesign.radiusSmall),
-              child: LinearProgressIndicator(
-                value: entry.progressFraction,
-                minHeight: 3,
-                backgroundColor: ReelvaDesign.accent.withValues(alpha: 0.12),
-                valueColor: const AlwaysStoppedAnimation(ReelvaDesign.accent),
+            if (!nextFromStart)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(ReelvaDesign.radiusSmall),
+                child: LinearProgressIndicator(
+                  value: entry.progressFraction,
+                  minHeight: 3,
+                  backgroundColor: ReelvaDesign.accent.withValues(alpha: 0.12),
+                  valueColor: const AlwaysStoppedAnimation(ReelvaDesign.accent),
+                ),
               ),
-            ),
           ],
         ),
       ),

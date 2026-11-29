@@ -148,6 +148,7 @@ class ContinueWatchingEntry {
     this.seasonNumber,
     this.episodeNumber,
     this.available = true,
+    this.isNextEpisode = false,
   });
 
   /// 关联的作品 ID
@@ -177,6 +178,9 @@ class ContinueWatchingEntry {
   /// 关联文件是否当前可用（如所在媒体源未停用且文件未删除）
   final bool available;
 
+  /// 首页从已完播的记录接续到后续剧集。
+  final bool isNextEpisode;
+
   /// 播放进度百分比 [0.0..1.0]
   double get progressFraction {
     if (duration.inMilliseconds <= 0) return 0.0;
@@ -194,6 +198,7 @@ class ContinueWatchingEntry {
     int? Function()? seasonNumber,
     int? Function()? episodeNumber,
     bool? available,
+    bool? isNextEpisode,
   }) {
     return ContinueWatchingEntry(
       workId: workId ?? this.workId,
@@ -207,6 +212,7 @@ class ContinueWatchingEntry {
           ? episodeNumber()
           : this.episodeNumber,
       available: available ?? this.available,
+      isNextEpisode: isNextEpisode ?? this.isNextEpisode,
     );
   }
 
@@ -223,7 +229,8 @@ class ContinueWatchingEntry {
           duration == other.duration &&
           seasonNumber == other.seasonNumber &&
           episodeNumber == other.episodeNumber &&
-          available == other.available;
+          available == other.available &&
+          isNextEpisode == other.isNextEpisode;
 
   @override
   int get hashCode => Object.hash(
@@ -236,6 +243,7 @@ class ContinueWatchingEntry {
     seasonNumber,
     episodeNumber,
     available,
+    isNextEpisode,
   );
 
   @override

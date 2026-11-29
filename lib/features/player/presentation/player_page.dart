@@ -65,6 +65,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   PlaybackResource? _currentResource;
   bool _isOpeningInitialResource = false;
   int _actionCounter = 0;
+  StreamSubscription<PlaybackSnapshot>? _playbackSubscription;
+  bool _playedSinceLastCompletion = false;
+  Timer? _nextEpisodeTimer;
+  ({int index, int seconds})? _upNext;
+  bool _singleFileLoop = false;
+  bool _seekedToEnd = false;
   final FocusNode _focusNode = FocusNode();
   late final PlayerInputSettings _input;
   late final double _holdPlaybackRate;
@@ -419,8 +425,79 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       ) ??
       -1;
 
+  // 防误触锁限制手动操作，连播继续跟随播放状态。
+  bool get _canAutoPlayNextEpisode =>
+      !_isExiting &&
+      !_isOpeningInitialResource &&
+      !_switchingEpisode &&
+      !_singleFileLoop &&
+      !_seekedToEnd &&
+      _controlsInteractions == 0 &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState ==
+              AppLifecycleState.resumed) &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  void _onPlaybackSnapshot(PlaybackSnapshot snapshot) {
+    if (snapshot.status != PlaybackStatus.completed) {
+      // 原生播放器到达片尾时可能先报告暂停，再报告完播。
+      if (snapshot.isPlaying) {
+        _playedSinceLastCompletion = true;
+      } else if (snapshot.status != PlaybackStatus.paused) {
+        _playedSinceLastCompletion = false;
+      }
+      _cancelNextEpisode();
+      return;
+    }
+    final played = _playedSinceLastCompletion;
+    _playedSinceLastCompletion = false;
+    if (!played || !_canAutoPlayNextEpisode) return;
+
+    final playlist = _currentResource?.playlist;
+    final current = _playlistIndex;
+    if (playlist == null ||
+        current < 0 ||
+        !playlist[current].isRegularEpisode) {
+      return;
+    }
+    final next = playlist.indexWhere(
+      (entry) => entry.available && entry.isRegularEpisode,
+      current + 1,
+    );
+    if (next < 0) return;
+
+    setState(() => _upNext = (index: next, seconds: 5));
+    _nextEpisodeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_canAutoPlayNextEpisode ||
+          _session!.engine.snapshot.status != PlaybackStatus.completed) {
+        _cancelNextEpisode();
+      } else if (_upNext!.seconds == 1) {
+        _playNextEpisodeNow();
+      } else {
+        setState(() => _upNext = (index: next, seconds: _upNext!.seconds - 1));
+      }
+    });
+  }
+
+  void _cancelNextEpisode() {
+    _nextEpisodeTimer?.cancel();
+    _nextEpisodeTimer = null;
+    if (_upNext != null) setState(() => _upNext = null);
+  }
+
+  void _playNextEpisodeNow() {
+    final next = _upNext;
+    if (next == null) return;
+    if (!_canAutoPlayNextEpisode ||
+        _session!.engine.snapshot.status != PlaybackStatus.completed) {
+      _cancelNextEpisode();
+      return;
+    }
+    unawaited(_playEpisode(next.index));
+  }
+
   Future<void> _playEpisode(int index) async {
-    if (_switchingEpisode || _isExiting) return;
+    if (_switchingEpisode || _isExiting || _isOpeningInitialResource) return;
     final playlist = _currentResource?.playlist;
     if (playlist == null ||
         index < 0 ||
@@ -429,6 +506,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
         !playlist[index].available) {
       return;
     }
+    _cancelNextEpisode();
     final actionId = ++_actionCounter;
     setState(() => _switchingEpisode = true);
     try {
@@ -439,6 +517,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       _cancelSpeedHold();
       final next = resource.copyWith(playlist: playlist);
       setState(() {
+        _seekedToEnd = false;
         _currentResource = next;
         _statisticsVisible = false;
         _windowVideoSize = null;
@@ -450,7 +529,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('无法播放该集，请检查媒体源后重试')));
     } finally {
-      if (mounted) {
+      if (mounted && !_isExiting && actionId == _actionCounter) {
         setState(() => _switchingEpisode = false);
         _showControls();
       }
@@ -460,6 +539,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   Future<void> _showPlaylist() async {
     final resource = _currentResource;
     if (resource == null) return;
+    _cancelNextEpisode();
     final entries = resource.playlist;
     final current = _playlistIndex;
     final rowHeight = 72 * MediaQuery.textScalerOf(context).scale(1);
@@ -696,6 +776,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     final settings = ref.read(playerSettingsProvider);
     _input = settings.input;
     _holdPlaybackRate = settings.holdPlaybackRate;
+    ref.listenManual(playerSessionProvider, (_, session) {
+      _session = session;
+      if (!settings.autoPlayNextEpisode) return;
+      _cancelNextEpisode();
+      unawaited(_playbackSubscription?.cancel());
+      _playedSinceLastCompletion = session.engine.snapshot.isPlaying;
+      _singleFileLoop = false;
+      _playbackSubscription = session.engine.snapshots.listen(
+        _onPlaybackSnapshot,
+      );
+    }, fireImmediately: true);
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       _desktopWindow = ref.read(desktopWindowControllerProvider);
@@ -728,6 +819,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     _isWindowClosing = true;
     _isExiting = true;
     _actionCounter++;
+    _cancelNextEpisode();
     _cancelSpeedHold();
 
     bool isPreventClose = false;
@@ -754,20 +846,27 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   @override
-  void onWindowBlur() => _cancelSpeedHold();
+  void onWindowBlur() {
+    _cancelNextEpisode();
+    _cancelSpeedHold();
+  }
 
   @override
   void didUpdateWidget(covariant PlayerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialResource != oldWidget.initialResource) {
+    if (!identical(widget.initialResource, oldWidget.initialResource)) {
+      _cancelNextEpisode();
       _cancelSpeedHold();
       _endScreenAdjustment(cancel: true);
       _statisticsVisible = false;
+      _switchingEpisode = false;
+      _seekedToEnd = false;
       _currentResource = widget.initialResource;
       _isOpeningInitialResource = widget.initialResource != null;
       if (widget.initialResource != null) {
         _openInitialResource();
       } else {
+        _actionCounter++;
         _session?.engine.stop().catchError((Object e, StackTrace st) {
           AppLogger.instance.error('停止播放引擎异常', error: e, stackTrace: st);
         });
@@ -788,7 +887,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('无法播放视频，请重试')));
     } finally {
-      if (mounted && !_isExiting && widget.initialResource == resource) {
+      if (mounted && !_isExiting && actionId == _actionCounter) {
         setState(() {
           _isOpeningInitialResource = false;
         });
@@ -800,6 +899,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   void dispose() {
     _isExiting = true;
     _actionCounter++;
+    _nextEpisodeTimer?.cancel();
+    unawaited(_playbackSubscription?.cancel());
     _cancelSpeedHold();
     _endScreenAdjustment(cancel: true);
     unawaited(_restoreScreenBrightness());
@@ -846,6 +947,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
+      _cancelNextEpisode();
       _cancelSpeedHold();
       _endScreenAdjustment(cancel: true);
       _session?.engine.pause().catchError((Object e, StackTrace st) {
@@ -857,6 +959,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   Future<void> _handleExit() async {
     if (_isExiting) return;
     _isExiting = true;
+    _cancelNextEpisode();
     _cancelSpeedHold();
     _endScreenAdjustment(cancel: true);
     _syncWindowsIme();
@@ -944,6 +1047,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   Future<void> _pickNativeVideo() async {
+    _cancelNextEpisode();
     final actionId = ++_actionCounter;
     try {
       final picker = ref.read(mediaFilePickerProvider);
@@ -955,6 +1059,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       if (resource != null) {
         _cancelSpeedHold();
         setState(() {
+          _seekedToEnd = false;
           _statisticsVisible = false;
           _currentResource = resource;
         });
@@ -969,6 +1074,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   Future<void> _openNetworkVideo() async {
+    _cancelNextEpisode();
     final actionId = ++_actionCounter;
     try {
       final resource = await showDialog<PlaybackResource>(
@@ -981,6 +1087,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       if (resource != null) {
         _cancelSpeedHold();
         setState(() {
+          _seekedToEnd = false;
           _statisticsVisible = false;
           _currentResource = resource;
         });
@@ -1114,6 +1221,46 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
         break;
 
       case PlaybackStatus.completed:
+        final next = _upNext;
+        if (next != null) {
+          final episode = _currentResource!.playlist[next.index];
+          overlayContent = GlassCard(
+            key: const Key('player_next_episode_countdown'),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+            color: const Color(0xC2263543),
+            blur: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('${next.seconds} 秒后播放下一集'),
+                const SizedBox(height: 4),
+                Text(
+                  episode.displayTitle,
+                  style: theme.textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TextButton(
+                      onPressed: _cancelNextEpisode,
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      onPressed: _playNextEpisodeNow,
+                      child: const Text('立即播放'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+          break;
+        }
         overlayContent = GlassCard(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           color: const Color(0xC2263543),
@@ -1273,6 +1420,25 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     _ => false,
   };
 
+  Future<void> _seekPlayback(Duration position) async {
+    if (_isExiting || _switchingEpisode || _isOpeningInitialResource) return;
+    final engine = _session!.engine;
+    final duration = engine.snapshot.duration;
+    _seekedToEnd = duration > Duration.zero && position >= duration;
+    _cancelNextEpisode();
+    await engine.seek(position);
+  }
+
+  Future<void> _replay() async {
+    if (_isExiting || _switchingEpisode || _isOpeningInitialResource) return;
+    final engine = _session!.engine;
+    final actionId = _actionCounter;
+    await _seekPlayback(Duration.zero);
+    if (mounted && !_isExiting && actionId == _actionCounter) {
+      await engine.play();
+    }
+  }
+
   Future<void> _seekBy(int seconds) async {
     final engine = _session!.engine;
     final snapshot = engine.snapshot;
@@ -1281,7 +1447,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       0,
       snapshot.duration.inMilliseconds,
     );
-    await engine.seek(Duration(milliseconds: target));
+    await _seekPlayback(Duration(milliseconds: target));
   }
 
   Future<void> _volumeBy(int step) => _session!.engine.setVolume(
@@ -1312,8 +1478,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       switch (action) {
         case PlayerShortcutAction.togglePause:
           if (snapshot.status == PlaybackStatus.completed) {
-            await engine.seek(Duration.zero);
-            await engine.play();
+            await _replay();
           } else if (snapshot.isPlaying) {
             await engine.pause();
           } else {
@@ -1420,6 +1585,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
             _controlsInteractions--;
             if (mounted) _scheduleControlsHide();
           }
+        case PlayerShortcutAction.loopFile:
+        case PlayerShortcutAction.abLoop:
+          _cancelNextEpisode();
+          await engine.executeShortcut(action);
+          if (action == PlayerShortcutAction.loopFile &&
+              mounted &&
+              !_isExiting &&
+              identical(engine, _session?.engine)) {
+            _singleFileLoop = !_singleFileLoop;
+            _cancelNextEpisode();
+          }
+        case PlayerShortcutAction.previousChapter:
+        case PlayerShortcutAction.nextChapter:
+        case PlayerShortcutAction.previousFrame:
+        case PlayerShortcutAction.nextFrame:
+          _seekedToEnd = false;
+          _cancelNextEpisode();
+          await engine.executeShortcut(action);
         default:
           await engine.executeShortcut(action);
       }
@@ -1720,12 +1903,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                   entries[index + 1].available
               ? () => _playEpisode(index + 1)
               : null,
+          onReplay: _replay,
+          onSeek: _seekPlayback,
           onShowPlaylist: hasResource ? _showPlaylist : null,
           playlistAnchorKey: _playlistAnchorKey,
           onShowDanmaku: hasResource ? _showDanmaku : null,
           onInteractionChanged: (interacting) {
             if (!mounted) return;
             if (interacting) {
+              _cancelNextEpisode();
               _controlsInteractions++;
             } else if (_controlsInteractions > 0) {
               _controlsInteractions--;
@@ -2137,7 +2323,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(playerSessionProvider);
-    _session = session;
     final resource = _currentResource;
     final displayName = resource?.displayName ?? '播放器';
 
@@ -2174,8 +2359,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
 
           void handleReplayOrRetry() async {
             if (snapshot.status == PlaybackStatus.completed) {
-              await session.engine.seek(Duration.zero);
-              await session.engine.play();
+              await _replay();
             } else if (_currentResource != null) {
               await session.engine.open(_currentResource!);
             }

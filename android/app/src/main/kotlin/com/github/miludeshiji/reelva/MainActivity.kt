@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -29,6 +30,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private var channel: MethodChannel? = null
+    private var externalVideoChannel: EventChannel? = null
+    private var externalVideoEvents: EventChannel.EventSink? = null
+    private var pendingExternalVideo: Map<String, String>? = null
+    private var externalVideoRequest = 0L
     private var appUpdateBridge: AppUpdateBridge? = null
     private var logExportBridge: LogExportBridge? = null
     private var playerScreenshotBridge: PlayerScreenshotBridge? = null
@@ -49,6 +54,22 @@ class MainActivity : FlutterActivity() {
         playerScreenshotBridge = PlayerScreenshotBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         openListBridge = OpenListBridge(flutterEngine.dartExecutor.binaryMessenger)
         lifecycleGeneration++
+        externalVideoChannel = EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "reelva/external_video"
+        ).apply {
+            setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    externalVideoEvents = events
+                    pendingExternalVideo?.let { events.success(it) }
+                    pendingExternalVideo = null
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    externalVideoEvents = null
+                }
+            })
+        }
+        receiveExternalVideo(intent)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
                 handleMethodCall(call, result)
@@ -102,6 +123,10 @@ class MainActivity : FlutterActivity() {
         openListBridge = null
         lifecycleGeneration++
         cleanupResources()
+        externalVideoChannel?.setStreamHandler(null)
+        externalVideoChannel = null
+        externalVideoEvents = null
+        pendingExternalVideo = null
         channel?.setMethodCallHandler(null)
         channel = null
         resetScreenBrightness()
@@ -116,6 +141,43 @@ class MainActivity : FlutterActivity() {
         resetScreenBrightness()
         ioExecutor.shutdown()
         super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveExternalVideo(intent)
+    }
+
+    private fun receiveExternalVideo(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW || (intent.clipData?.itemCount ?: 0) > 1) return
+        val uri = intent.data ?: return
+        val scheme = uri.scheme
+        if (scheme != "content" && scheme != "file") return
+
+        val request = ++externalVideoRequest
+        val generation = lifecycleGeneration
+        ioExecutor.execute {
+            val mimeType = try {
+                intent.resolveType(contentResolver)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to resolve MIME type for external video")
+                null
+            }
+            if (mimeType?.startsWith("video/", ignoreCase = true) != true) return@execute
+            val documentName = if (scheme == "content") queryDocumentDisplayName(uri) else null
+            val displayName = documentName
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "视频"
+            val video = mapOf("uri" to uri.toString(), "name" to displayName)
+
+            mainHandler.post {
+                if (lifecycleGeneration != generation || request != externalVideoRequest ||
+                    isDestroyed || isFinishing) return@post
+                val events = externalVideoEvents
+                if (events == null) pendingExternalVideo = video else events.success(video)
+            }
+        }
     }
 
     private fun resetScreenBrightness() {
@@ -248,23 +310,7 @@ class MainActivity : FlutterActivity() {
 
         val requestGeneration = lifecycleGeneration
         ioExecutor.execute {
-            var displayName = "视频"
-            try {
-                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (nameIndex != -1) {
-                            val name = cursor.getString(nameIndex)
-                            if (!name.isNullOrBlank()) {
-                                displayName = name
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to query document display name; fallback to default label")
-                displayName = "视频"
-            }
+            val displayName = queryDocumentDisplayName(uri) ?: "视频"
 
             mainHandler.post {
                 if (lifecycleGeneration != requestGeneration || isDestroyed || isFinishing) {
@@ -278,6 +324,22 @@ class MainActivity : FlutterActivity() {
                     )
                 )
             }
+        }
+    }
+
+    private fun queryDocumentDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1 && cursor.moveToFirst()) {
+                    cursor.getString(nameIndex)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to query document display name; fallback to default label")
+            null
         }
     }
 

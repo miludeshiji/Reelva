@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../progress/application/progress_providers.dart';
+import '../../sync/application/sync_providers.dart';
 import '../infrastructure/media_file_picker.dart';
 import '../infrastructure/media_kit_player_engine.dart';
 import 'playback_session.dart';
@@ -18,9 +19,12 @@ final playerSessionProvider = Provider.autoDispose<PlaybackSession>((ref) {
     settings: ref.read(playerSettingsProvider),
   );
   final progressRepo = ref.watch(playbackProgressRepositoryProvider);
+  final syncController = ref.read(syncControllerProvider.notifier);
   final progressEngine = ProgressPlayerEngine(
     inner: session.engine,
     progressRepository: progressRepo,
+    onExitWithSavedProgress: () =>
+        syncController.requestProgressSync(ProgressSyncTrigger.playbackExit),
   );
 
   ref.onDispose(() {
