@@ -6,7 +6,7 @@ Reelva 通过 GitHub Actions 提供 3 个工作流，覆盖质量分析、跨平
 
 | 工作流 | 文件 | 触发条件 | 产物（保留期） |
 | --- | --- | --- | --- |
-| 代码分析 | `.github/workflows/analyze.yml` | Pull Request、`main` / `feature/**` 分支推送 | `dart-coverage` 覆盖率（14 天） |
+| 代码分析 | `.github/workflows/analyze.yml` | Pull Request、`main` / `feature/**` / `integration/**` 分支推送 | `dart-coverage` 覆盖率（14 天） |
 | 跨平台构建 | `.github/workflows/build.yml` | Pull Request（覆盖源码、资源、配置及脚本等关键路径）、手动触发（`workflow_dispatch`）、被发布工作流调用（`workflow_call`） | `android-arm64-v8a`、`android-armeabi-v7a`、`android-x86_64`、`windows-x64`（各 7 天） |
 | 版本发布 | `.github/workflows/release.yml` | 仅推送版本标签 `v*` | `release-notes` 发布日志（1 天）与 GitHub Release 附件 |
 

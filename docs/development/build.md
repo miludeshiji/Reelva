@@ -43,7 +43,7 @@ fvm flutter analyze --no-pub
 fvm flutter test --no-pub
 ```
 
-开发完成后先运行 `fvm dart format .`，再执行上述格式检查。CI 的 `analyze.yml` 在推送 `main` 或 `feature/**` 分支、提交 PR 时运行；备份分支的推送不会触发。该工作流在 Ubuntu 24.04 执行相同的锁定依赖、格式、分析与测试检查，并额外上传覆盖率产物。写文件系统相关测试时注意：本地测试使用实际大小写路径，`externalId` 仅在 Windows 转小写，其他平台保留大小写。
+开发完成后先运行 `fvm dart format .`，再执行上述格式检查。CI 的 `analyze.yml` 在推送 `main`、`feature/**` 或 `integration/**` 分支、提交 PR 时运行；备份分支的推送不会触发。该工作流在 Ubuntu 24.04 执行相同的锁定依赖、格式、分析与测试检查，并额外上传覆盖率产物。写文件系统相关测试时注意：本地测试使用实际大小写路径，`externalId` 仅在 Windows 转小写，其他平台保留大小写。
 
 ## 本地运行（需明确授权）
 
