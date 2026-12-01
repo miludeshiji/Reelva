@@ -197,17 +197,17 @@ void main() {
           await rawDb.close();
         }
 
-        // 2. 用 AppDatabase 打开该 v2 数据库文件触发升级至当前 Schema v4
+        // 2. 用 AppDatabase 打开该 v2 数据库文件触发升级至当前 Schema v5
         final appDb = AppDatabase(executor: NativeDatabase(dbFile));
         try {
-          expect(appDb.schemaVersion, 4);
+          expect(appDb.schemaVersion, 5);
 
           // 验证原有的 v1 和 v2 业务数据全部完好无损
           final sources = await appDb.select(appDb.mediaSources).get();
           expect(
             (await appDb.customSelect('PRAGMA user_version').getSingle())
                 .read<int>('user_version'),
-            4,
+            5,
           );
           expect(sources, hasLength(1));
           expect(sources.first.name, 'Movies');
@@ -276,7 +276,7 @@ void main() {
       }
     });
 
-    test('migrates from v1 database to v4 preserving data and creating metadata and sync tables', () async {
+    test('migrates from v1 database to v5 preserving data and creating metadata and sync tables', () async {
       final tempDir = Directory.systemTemp.createTempSync(
         'reelva_schema_v1_to_v3_test_',
       );
@@ -379,14 +379,14 @@ void main() {
 
         final appDb = AppDatabase(executor: NativeDatabase(dbFile));
         try {
-          expect(appDb.schemaVersion, 4);
+          expect(appDb.schemaVersion, 5);
           final works = await appDb.select(appDb.works).get();
           expect(works, hasLength(1));
           expect(works.first.title, 'Matrix');
           expect(
             (await appDb.customSelect('PRAGMA user_version').getSingle())
                 .read<int>('user_version'),
-            4,
+            5,
           );
           final episodeColumns = await appDb
               .customSelect("PRAGMA table_info('episodes')")

@@ -320,54 +320,27 @@ class SmbSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
       uri: logicalUri,
       displayName: displayName,
       prepare: () async {
-        Smb2Pool? pool;
-        Smb2PoolHandle? handle;
+        SmbByteReader? reader;
         try {
-          final creds = await credentials.read(source.credentialRef);
-          pool = await _connectPool(
-            parsedRoot: parsedRoot,
-            credentials: creds,
-            workers: 1,
+          final opened = await _openReader(
+            source,
+            parsedRoot,
+            shareRelativePath,
           );
-
-          final fileStat = await pool.stat(shareRelativePath);
-          final fileSize = fileStat.size;
-          final openedHandle = await pool.openFile(shareRelativePath);
-          handle = openedHandle;
-
-          final reader = SmbByteReader(
-            fileSize: fileSize,
-            readChunk:
-                ({
-                  required int offset,
-                  required int length,
-                  Smb2CancelToken? cancelToken,
-                }) => pool!.readFromHandle(
-                  handle!,
-                  offset: offset,
-                  length: length,
-                  cancelToken: cancelToken,
-                ),
-            closeHandle: () => pool!.closeHandle(handle!),
-            disconnect: () => pool!.disconnect(),
-          );
+          reader = opened.reader;
 
           return await playback.openReader(
             displayName: displayName,
             reader: reader,
           );
         } on PlaybackResourceException {
-          await _safeCleanup(pool: pool, handle: handle);
+          await reader?.close();
           rethrow;
         } on MediaSourceException catch (e) {
-          await _safeCleanup(pool: pool, handle: handle);
+          await reader?.close();
           throw PlaybackResourceException(e.message, code: e.code);
-        } on Smb2Exception catch (e) {
-          await _safeCleanup(pool: pool, handle: handle);
-          final mapped = mapSmbException(e);
-          throw PlaybackResourceException(mapped.message, code: mapped.code);
         } catch (e, st) {
-          await _safeCleanup(pool: pool, handle: handle);
+          await reader?.close();
           AppLogger.instance.error('准备 SMB 播放资源失败', error: e, stackTrace: st);
           throw const PlaybackResourceException(
             '准备 SMB 播放资源失败',
@@ -376,6 +349,88 @@ class SmbSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
         }
       },
     );
+  }
+
+  /// 下载直接读取 SMB 句柄，并在写入前后校对源文件版本。
+  Future<
+    ({SmbByteReader reader, Smb2Stat stat, Future<Smb2Stat> Function() restat})
+  >
+  openDownloadReader(
+    MediaSourceConfig source,
+    String entryId, {
+    required Smb2CancelToken cancelToken,
+  }) {
+    final root = parseRootLocator(source.rootLocator);
+    return _openReader(
+      source,
+      root,
+      toShareRelativePath(
+        resolveWithinSharePath(root, entryId, source.rootLocator),
+      ),
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<
+    ({SmbByteReader reader, Smb2Stat stat, Future<Smb2Stat> Function() restat})
+  >
+  _openReader(
+    MediaSourceConfig source,
+    ParsedSmbLocator root,
+    String path, {
+    Smb2CancelToken? cancelToken,
+  }) async {
+    final creds = await credentials.read(source.credentialRef);
+    final pool = await _connectPool(
+      parsedRoot: root,
+      credentials: creds,
+      workers: 1,
+    );
+    Smb2PoolHandle? handle;
+    Future<Smb2Stat> restat() async {
+      try {
+        return await pool.stat(path, cancelToken: cancelToken);
+      } on Smb2Exception catch (e) {
+        throw mapSmbException(e);
+      }
+    }
+
+    try {
+      final stat = await restat();
+      final (opened, size) = await pool.openFileWithSize(
+        path,
+        cancelToken: cancelToken,
+      );
+      handle = opened;
+      if (size != stat.size) {
+        throw const MediaSourceException(
+          'SMB 文件在读取前已变化',
+          code: 'source_changed',
+        );
+      }
+      return (
+        reader: SmbByteReader(
+          fileSize: size,
+          readChunk: ({required offset, required length, cancelToken}) =>
+              pool.readFromHandle(
+                opened,
+                offset: offset,
+                length: length,
+                cancelToken: cancelToken,
+              ),
+          closeHandle: () => pool.closeHandle(opened),
+          disconnect: pool.disconnect,
+        ),
+        stat: stat,
+        restat: restat,
+      );
+    } on Smb2Exception catch (e) {
+      await _safeCleanup(pool: pool, handle: handle);
+      throw mapSmbException(e);
+    } catch (_) {
+      await _safeCleanup(pool: pool, handle: handle);
+      rethrow;
+    }
   }
 
   Future<Smb2Pool> _connectPool({

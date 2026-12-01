@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/database/tables.dart';
 import '../domain/playback_progress.dart';
 
 /// 播放进度仓储实现
@@ -212,8 +213,9 @@ class PlaybackProgressRepository {
           WHERE s.series_id = r.library_work_id AND s.season_number > 0 AND e.episode_number > 0
             AND (s.season_number, e.episode_number) > (r.season_number, r.episode_number)
             AND (p.id IS NULL OR (p.completed = 0 AND (p.duration_ms <= 0 OR p.position_ms < p.duration_ms * 0.9)))
-            AND me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0 AND mf.parse_state != 'extra'
-          ORDER BY s.season_number, e.episode_number, (mf.id = p.last_file_id) DESC,
+            AND $libraryPlayableFileSql AND mf.parse_state != 'extra'
+          ORDER BY s.season_number, e.episode_number, ($libraryOfflineCopySql) DESC,
+            (mf.id = p.last_file_id) DESC,
             (me.source_id = last_entry.source_id) DESC, ma.preferred DESC, me.name ASC, mf.id ASC
           LIMIT 1
         ) END AS next_file_id
@@ -227,10 +229,10 @@ class PlaybackProgressRepository {
     ''' : 'recent AS (SELECT *, NULL AS next_file_id FROM progress_entries)'},
     ranked_files AS (
       SELECT r.id AS progress_id, mf.id AS file_id,
-        (me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0) AS is_available,
+        $libraryPlayableFileSql AS is_available,
         ROW_NUMBER() OVER (
           PARTITION BY r.id ORDER BY
-            (me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0) DESC,
+            $libraryPlayableFileSql DESC, ($libraryOfflineCopySql) DESC,
             (mf.id = r.last_file_id) DESC, ma.preferred DESC, ma.id ASC
         ) AS file_rank
       FROM recent r
@@ -268,6 +270,7 @@ class PlaybackProgressRepository {
       db.mediaFiles,
       db.mediaEntries,
       db.mediaSources,
+      db.offlineDownloads,
     },
   );
 

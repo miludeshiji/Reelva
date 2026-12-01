@@ -37,6 +37,9 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
   static final RegExp _applicationFileNameRegex = RegExp(
     r'^application-([0-9a-f]{32})\.json$',
   );
+  static final RegExp _playbackRulesFileNameRegex = RegExp(
+    r'^playback-rules-v1-([0-9a-f]{32})\.json$',
+  );
   static final RegExp _strongEtagRegex = RegExp(r'^"[^"\x00-\x20\x7f]*"$');
 
   static const String _propfindXml =
@@ -52,10 +55,27 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
   Uri _batchUri(String fileName) => _syncDirUri.resolve(fileName);
 
   @override
-  Future<ApplicationSyncSnapshot?> downloadApplicationData() async {
+  Future<ApplicationSyncSnapshot?> downloadApplicationData() =>
+      _downloadDocument(
+        'application-v1.json',
+        _applicationFileNameRegex,
+        '应用配置',
+      );
+
+  Future<ApplicationSyncSnapshot?> downloadPlaybackRules() => _downloadDocument(
+    'playback-rules-v1.json',
+    _playbackRulesFileNameRegex,
+    '追剧规则',
+  );
+
+  Future<ApplicationSyncSnapshot?> _downloadDocument(
+    String primaryFile,
+    RegExp deviceFiles,
+    String label,
+  ) async {
     try {
       final response = await http.request(
-        _syncDirUri.resolve('application-v1.json'),
+        _batchUri(primaryFile),
         headers: _buildHeaders(),
         responseType: ResponseType.plain,
         allowedStatusCodes: {HttpStatus.notFound},
@@ -64,7 +84,7 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
       String? etag;
       if (response.statusCode != HttpStatus.notFound) {
         if (response.statusCode != HttpStatus.ok || response.data is! String) {
-          throw const SyncException('读取应用配置失败');
+          throw SyncException('读取$label失败');
         }
         primary = response.data as String;
         final header = response.headers.value(HttpHeaders.etagHeader)?.trim();
@@ -73,9 +93,16 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
             : null;
       }
       final updates = <String>[];
-      for (final fileName in await _listFiles(_applicationFileNameRegex)) {
-        final body = await _downloadApplicationFile(fileName);
-        updates.add(body);
+      for (final fileName in await _listFiles(deviceFiles)) {
+        final snapshot = await http.request(
+          _batchUri(fileName),
+          headers: _buildHeaders(),
+          responseType: ResponseType.plain,
+        );
+        if (snapshot.statusCode != HttpStatus.ok || snapshot.data is! String) {
+          throw SyncException('读取$label快照失败');
+        }
+        updates.add(snapshot.data as String);
       }
       if (primary == null && updates.isEmpty) return null;
       return ApplicationSyncSnapshot(
@@ -86,20 +113,8 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
     } on SyncException {
       rethrow;
     } catch (_) {
-      throw const SyncException('读取应用配置失败，请检查 WebDAV 连接');
+      throw SyncException('读取$label失败，请检查 WebDAV 连接');
     }
-  }
-
-  Future<String> _downloadApplicationFile(String fileName) async {
-    final response = await http.request(
-      _batchUri(fileName),
-      headers: _buildHeaders(),
-      responseType: ResponseType.plain,
-    );
-    if (response.statusCode != HttpStatus.ok || response.data is! String) {
-      throw const SyncException('读取应用配置快照失败');
-    }
-    return response.data as String;
   }
 
   @override
@@ -107,9 +122,37 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
     String body, {
     required String deviceId,
     String? etag,
+  }) => _uploadDocument(
+    body,
+    'application-v1.json',
+    'application-$deviceId.json',
+    _applicationFileNameRegex,
+    '应用配置',
+    etag: etag,
+  );
+
+  Future<bool> uploadPlaybackRules(
+    String body, {
+    required String deviceId,
+    String? etag,
+  }) => _uploadDocument(
+    body,
+    'playback-rules-v1.json',
+    'playback-rules-v1-$deviceId.json',
+    _playbackRulesFileNameRegex,
+    '追剧规则',
+    etag: etag,
+  );
+
+  Future<bool> _uploadDocument(
+    String body,
+    String primaryFile,
+    String deviceFile,
+    RegExp deviceFiles,
+    String label, {
+    String? etag,
   }) async {
-    final deviceFileName = 'application-$deviceId.json';
-    if (!_applicationFileNameRegex.hasMatch(deviceFileName)) {
+    if (!deviceFiles.hasMatch(deviceFile)) {
       throw const SyncException('设备标识格式不合法');
     }
     await _ensureCollectionExists();
@@ -118,7 +161,7 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
     );
     final conditionalUpdate = etag != null && _strongEtagRegex.hasMatch(etag);
     // 同一设备的同步已串行化；缺少强 ETag 时各设备只更新自己的快照。
-    final fileName = conditionalUpdate ? 'application-v1.json' : deviceFileName;
+    final fileName = conditionalUpdate ? primaryFile : deviceFile;
     if (conditionalUpdate) headers[HttpHeaders.ifMatchHeader] = etag;
     try {
       final response = await http.request(
@@ -135,13 +178,13 @@ class WebDavSyncTransport implements SyncTransport, ApplicationSyncTransport {
         HttpStatus.created,
         HttpStatus.noContent,
       }.contains(response.statusCode)) {
-        throw const SyncException('写入应用配置失败');
+        throw SyncException('写入$label失败');
       }
       return true;
     } on SyncException {
       rethrow;
     } catch (_) {
-      throw const SyncException('写入应用配置失败，请检查 WebDAV 连接');
+      throw SyncException('写入$label失败，请检查 WebDAV 连接');
     }
   }
 

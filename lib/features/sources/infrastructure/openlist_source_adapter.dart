@@ -108,7 +108,7 @@ class OpenListSourceAdapter implements MediaSidecarAdapter {
     return MediaStat(size: entry.size, modifiedAt: entry.modifiedAt);
   }
 
-  Future<RemotePlaybackTarget> _target(
+  Future<RemotePlaybackTarget> resolveHttpTarget(
     MediaSourceConfig source,
     String entryId, {
     CancelToken? cancelToken,
@@ -183,7 +183,7 @@ class OpenListSourceAdapter implements MediaSidecarAdapter {
           if (cancelToken?.isCancelled ?? false) {
             throw const MediaSourceException('播放准备已取消', code: 'cancelled');
           }
-          return _target(source, entryId, cancelToken: cancelToken);
+          return resolveHttpTarget(source, entryId, cancelToken: cancelToken);
         },
       ),
     );
@@ -207,7 +207,7 @@ class OpenListSourceAdapter implements MediaSidecarAdapter {
     String entryId, {
     int maxBytes = 2 * 1024 * 1024,
   }) async {
-    var target = await _target(source, entryId);
+    var target = await resolveHttpTarget(source, entryId);
     for (var attempt = 0; ; attempt++) {
       try {
         final response = await http.request(
@@ -222,7 +222,7 @@ class OpenListSourceAdapter implements MediaSidecarAdapter {
             (error.code != 'unauthorized' && error.code != 'forbidden')) {
           rethrow;
         }
-        target = await _target(source, entryId);
+        target = await resolveHttpTarget(source, entryId);
       }
     }
   }

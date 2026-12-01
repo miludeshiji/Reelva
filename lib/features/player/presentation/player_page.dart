@@ -26,11 +26,13 @@ import '../domain/playback_snapshot.dart';
 import '../domain/player_engine.dart';
 import '../domain/player_shortcuts.dart';
 import '../infrastructure/media_file_picker.dart';
+import '../infrastructure/android_player_pip.dart';
 import '../infrastructure/android_screen_brightness.dart';
 import '../infrastructure/android_screenshot_store.dart';
 import '../infrastructure/windows_player_input.dart';
 import 'network_address_dialog.dart';
 import 'player_controls.dart';
+import 'player_rule_controls.dart';
 import 'player_selection_panel.dart';
 import 'player_statistics_overlay.dart';
 import 'player_subtitle_adjustment_panel.dart';
@@ -78,6 +80,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   bool _isWindowClosing = false;
   final GlobalKey _controlsKey = GlobalKey();
   final GlobalKey _playlistAnchorKey = GlobalKey();
+  final GlobalKey _videoBoundsKey = GlobalKey();
   Timer? _controlsHideTimer;
   PlaybackStatus? _controlsStatus;
   bool _usesOverlayControls = false;
@@ -112,6 +115,164 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   Timer? _gestureFeedbackTimer;
   final _windowsInput = const WindowsPlayerInput();
   bool? _imeEnabled;
+  final _pip = const AndroidPlayerPip();
+  late final bool _autoEnterPip;
+  AndroidPipState _pipState = AndroidPlayerPip.unavailable;
+  ({
+    bool available,
+    bool autoEnter,
+    bool playing,
+    int width,
+    int height,
+    Rect? bounds,
+  })?
+  _pipOptions;
+  bool _pipUpdateScheduled = false;
+  bool _pipRouteCurrent = false;
+  bool _manualPipEntry = false;
+  bool _pipObscured = false;
+
+  bool get _presentingPip =>
+      _manualPipEntry || _pipState.window != AndroidPipWindow.normal;
+
+  bool _hasPipVideo(PlaybackSnapshot snapshot) =>
+      !_isExiting &&
+      !_switchingEpisode &&
+      !_isOpeningInitialResource &&
+      _canOperateMedia &&
+      snapshot.videoWidth > 0 &&
+      snapshot.videoHeight > 0;
+
+  void _updatePipState(AndroidPipState state) {
+    if (!mounted || _isExiting || _pipState == state) return;
+    final wasInPip = _presentingPip;
+    setState(() => _pipState = state);
+    if (!_presentingPip && wasInPip) {
+      _pipObscured = false;
+      _showControls();
+    } else if (_presentingPip && !wasInPip) {
+      _cancelSpeedHold();
+      _endScreenAdjustment(cancel: true);
+      _controlsHideTimer?.cancel();
+    }
+  }
+
+  void _handlePipEvent(String method, Map<Object?, Object?> args) {
+    if (!mounted || _isExiting) return;
+    switch (method) {
+      case 'closed':
+        unawaited(_handleExit());
+        return;
+      case 'background':
+        _pipObscured = true;
+        _updatePipState(AndroidPlayerPip.stateFrom(args));
+        _pauseForBackground();
+      case 'state':
+        _pipObscured = false;
+        _updatePipState(AndroidPlayerPip.stateFrom(args));
+      case 'playPause':
+        final engine = _session!.engine;
+        if (engine.snapshot.status == PlaybackStatus.completed) {
+          unawaited(_replay());
+        } else if (_canOperateMedia) {
+          unawaited(engine.snapshot.isPlaying ? engine.pause() : engine.play());
+        }
+    }
+  }
+
+  void _schedulePipUpdate() {
+    if (!_pipState.supported || _pipUpdateScheduled || _isExiting) return;
+    _pipUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pipUpdateScheduled = false;
+      if (mounted && !_isExiting) unawaited(_configurePip());
+    });
+  }
+
+  Future<void> _configurePip({bool disable = false}) async {
+    if (!_pipState.supported) return;
+    final snapshot = _session!.engine.snapshot;
+    final available = !disable && _hasPipVideo(snapshot);
+    final next = (
+      available: available,
+      autoEnter:
+          available && _autoEnterPip && snapshot.isPlaying && _pipRouteCurrent,
+      playing: snapshot.isPlaying,
+      width: snapshot.videoWidth,
+      height: snapshot.videoHeight,
+      bounds: available
+          ? _pipState.window == AndroidPipWindow.normal
+                ? _pipSourceRect(snapshot)
+                : _pipOptions?.bounds
+          : null,
+    );
+    if (_pipOptions == next) return;
+    _pipOptions = next;
+    try {
+      await _pip.configure(
+        available: next.available,
+        autoEnter: next.autoEnter,
+        playing: next.playing,
+        width: next.width,
+        height: next.height,
+        bounds: next.bounds,
+      );
+    } on PlatformException {
+      if (_pipOptions == next) _pipOptions = null;
+    } on MissingPluginException {
+      if (_pipOptions == next) _pipOptions = null;
+    }
+  }
+
+  Rect? _pipSourceRect(PlaybackSnapshot snapshot) {
+    final box = _videoBoundsKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
+    final size = Size(
+      snapshot.videoWidth.toDouble(),
+      snapshot.videoHeight.toDouble(),
+    );
+    final fitted = applyBoxFit(BoxFit.contain, size, box.size).destination;
+    final rect = Alignment.center.inscribe(
+      fitted,
+      box.localToGlobal(Offset.zero) & box.size,
+    );
+    final scale = View.of(context).devicePixelRatio;
+    return Rect.fromLTRB(
+      rect.left * scale,
+      rect.top * scale,
+      rect.right * scale,
+      rect.bottom * scale,
+    );
+  }
+
+  Future<void> _enterPictureInPicture() async {
+    if (_presentingPip || !_hasPipVideo(_session!.engine.snapshot)) return;
+    try {
+      if (!_pipState.allowed) {
+        await _pip.openSettings();
+        return;
+      }
+      setState(() => _manualPipEntry = true);
+      _cancelSpeedHold();
+      _endScreenAdjustment(cancel: true);
+      _controlsHideTimer?.cancel();
+      // 手动进入前先绘制只有视频、字幕和弹幕的画面。
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _isExiting) return;
+      await _configurePip();
+      if (!mounted || _isExiting) return;
+      if (await _pip.enter()) return;
+    } on PlatformException {
+      // 系统可以在手动进入期间改变应用的画中画权限。
+    } on MissingPluginException {
+      // Activity 已卸载。
+    } finally {
+      if (mounted && !_isExiting) setState(() => _manualPipEntry = false);
+    }
+    if (!mounted || _isExiting) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('无法进入画中画，请检查系统设置')));
+  }
 
   bool get _editingText {
     final focusContext = FocusManager.instance.primaryFocus?.context;
@@ -433,7 +594,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       !_singleFileLoop &&
       !_seekedToEnd &&
       _controlsInteractions == 0 &&
-      (WidgetsBinding.instance.lifecycleState == null ||
+      ((!_pipObscured && _presentingPip) ||
+          WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState ==
               AppLifecycleState.resumed) &&
       ModalRoute.of(context)?.isCurrent != false;
@@ -693,7 +855,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   void _syncVideoOrientation(PlaybackSnapshot snapshot) {
-    if (_isExiting) return;
+    if (_isExiting || _presentingPip) return;
     if (snapshot.status == PlaybackStatus.idle) {
       unawaited(_setVideoOrientation(null));
     } else if (snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
@@ -776,6 +938,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     final settings = ref.read(playerSettingsProvider);
     _input = settings.input;
     _holdPlaybackRate = settings.holdPlaybackRate;
+    _autoEnterPip = settings.autoEnterPictureInPicture;
     ref.listenManual(playerSessionProvider, (_, session) {
       _session = session;
       if (!settings.autoPlayNextEpisode) return;
@@ -788,6 +951,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       );
     }, fireImmediately: true);
     WidgetsBinding.instance.addObserver(this);
+    if (_isMobile) {
+      _pip.listen(_handlePipEvent);
+      unawaited(_pip.status().then(_updatePipState));
+    }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       _desktopWindow = ref.read(desktopWindowControllerProvider);
       _windowPreparation = _desktopWindow!.beginPlayback();
@@ -898,6 +1065,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   @override
   void dispose() {
     _isExiting = true;
+    if (_isMobile) {
+      unawaited(_configurePip(disable: true));
+      _pip.listen(null);
+    }
     _actionCounter++;
     _nextEpisodeTimer?.cancel();
     unawaited(_playbackSubscription?.cancel());
@@ -947,13 +1118,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
-      _cancelNextEpisode();
       _cancelSpeedHold();
       _endScreenAdjustment(cancel: true);
-      _session?.engine.pause().catchError((Object e, StackTrace st) {
-        AppLogger.instance.error('进入后台自动暂停失败', error: e, stackTrace: st);
-      });
+      // 系统自动进入先经过 inactive。等待 Android 的 onStop 区分普通后台。
+      if (_presentingPip ||
+          (_pipState.allowed && _pipOptions?.autoEnter == true)) {
+        return;
+      }
+      _pauseForBackground();
     }
+  }
+
+  void _pauseForBackground() {
+    if (_isExiting) return;
+    _cancelNextEpisode();
+    _session?.engine.pause().catchError((Object e, StackTrace st) {
+      AppLogger.instance.error('进入后台自动暂停失败', error: e, stackTrace: st);
+    });
   }
 
   Future<void> _handleExit() async {
@@ -963,6 +1144,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     _cancelSpeedHold();
     _endScreenAdjustment(cancel: true);
     _syncWindowsIme();
+    unawaited(_configurePip(disable: true));
 
     // 先捕获进度并启动释放；路由退出不等待原生播放器和远程租约释放。
     final disposal = _session?.engine.dispose().catchError((
@@ -1111,13 +1293,49 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     _controlsInteractions++;
     _showControls();
     try {
-      final subtitle = fromSource
-          ? await showDialog<PlaybackResource>(
-              context: context,
-              builder: (context) =>
-                  SourceSubtitleDialog(currentSourceId: video?.sourceId),
-            )
-          : await ref.read(mediaFilePickerProvider).pickSubtitle();
+      final PlaybackResource? subtitle;
+      if (!fromSource) {
+        subtitle = await ref.read(mediaFilePickerProvider).pickSubtitle();
+      } else if (video != null && video.isOffline) {
+        final subtitles = await video.discoverSubtitles?.call() ?? const [];
+        final anchor = _playlistAnchorKey.currentContext;
+        if (!mounted ||
+            _isExiting ||
+            actionId != _actionCounter ||
+            !identical(video, _currentResource) ||
+            anchor == null ||
+            !anchor.mounted) {
+          return;
+        }
+        subtitle = await showDialog<PlaybackResource>(
+          context: anchor,
+          useSafeArea: false,
+          builder: (context) => PlayerSelectionPanel(
+            anchorKey: _playlistAnchorKey,
+            panelKey: const Key('player_offline_subtitles_panel'),
+            title: '已下载字幕',
+            child: subtitles.isEmpty
+                ? const ListTile(title: Text('当前视频没有已下载字幕'))
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final candidate in subtitles)
+                        ListTile(
+                          leading: const Icon(Icons.subtitles_rounded),
+                          title: Text(candidate.fileName),
+                          onTap: () => Navigator.pop(context, candidate),
+                        ),
+                    ],
+                  ),
+          ),
+        );
+      } else {
+        subtitle = await showDialog<PlaybackResource>(
+          context: context,
+          builder: (context) =>
+              SourceSubtitleDialog(currentSourceId: video?.sourceId),
+        );
+      }
       if (!mounted ||
           _isExiting ||
           actionId != _actionCounter ||
@@ -1356,7 +1574,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   bool _canHandleShortcuts(BuildContext context) {
-    if (_screenLocked) return false;
+    if (_screenLocked || _presentingPip) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) {
       return false;
@@ -1455,7 +1673,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   );
 
   Future<void> _runShortcut(PlayerShortcutAction action) async {
-    if (!mounted || _isExiting || _screenLocked) return;
+    if (!mounted || _isExiting || _screenLocked || _presentingPip) return;
     _showControls();
     try {
       if (action == PlayerShortcutAction.toggleFullscreen) {
@@ -1620,6 +1838,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
   }
 
   void _toggleSurfaceControls() {
+    if (_presentingPip) return;
     _focusNode.requestFocus();
     if (_controlsVisible) {
       _hideControls();
@@ -1735,6 +1954,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
               style: theme.textTheme.titleMedium,
             ),
           ),
+          if (overlay &&
+              _pipState.supported &&
+              _hasPipVideo(_session!.engine.snapshot))
+            IconButton(
+              key: const Key('player_pip_button'),
+              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+              tooltip: '画中画',
+              onPressed: _enterPictureInPicture,
+            ),
           if (overlay)
             PopupMenuButton<String>(
               key: const Key('player_options_menu_button'),
@@ -1883,6 +2111,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
           key: _controlsKey,
           snapshot: snapshot,
           engine: engine,
+          session: _session,
+          resource: _currentResource,
+          previewEnabled:
+              _controlsVisible &&
+              !_screenLocked &&
+              !_presentingPip &&
+              !_isExiting &&
+              !_switchingEpisode &&
+              !_isOpeningInitialResource,
           maxVolume: _session!.maxVolume,
           overlay: overlay,
           isFullscreen: _isFullscreen,
@@ -1909,7 +2146,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
           playlistAnchorKey: _playlistAnchorKey,
           onShowDanmaku: hasResource ? _showDanmaku : null,
           onInteractionChanged: (interacting) {
-            if (!mounted) return;
+            if (!mounted || _isExiting) return;
             if (interacting) {
               _cancelNextEpisode();
               _controlsInteractions++;
@@ -1980,6 +2217,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     required Widget? controls,
   }) {
     final idle = snapshot.status == PlaybackStatus.idle;
+    final pip = _presentingPip;
+    final acceptsGestures = !pip && !_screenLocked;
+    final resource = _currentResource;
     final holdRate = _holdPlaybackRate % 1 == 0
         ? _holdPlaybackRate.toInt()
         : _holdPlaybackRate;
@@ -1992,7 +2232,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
         ),
         child: Listener(
           onPointerMove: (event) {
-            if (event.kind == PointerDeviceKind.mouse && _speedHolds.isEmpty) {
+            if (!pip &&
+                event.kind == PointerDeviceKind.mouse &&
+                _speedHolds.isEmpty) {
               _showControls();
             }
           },
@@ -2006,7 +2248,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
               }
             },
             onHover: (_) {
-              if (_speedHolds.isEmpty) _showControls();
+              if (!pip && _speedHolds.isEmpty) _showControls();
             },
             cursor: !idle && !_controlsVisible
                 ? SystemMouseCursors.none
@@ -2023,13 +2265,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                     PointerDeviceKind.unknown,
                   },
                   behavior: HitTestBehavior.opaque,
-                  onTap: _toggleSurfaceControls,
-                  onDoubleTap: _isMobile && !_screenLocked
+                  onTap: pip ? null : _toggleSurfaceControls,
+                  onDoubleTap: _isMobile && acceptsGestures
                       ? () => unawaited(
                           _runShortcut(PlayerShortcutAction.togglePause),
                         )
                       : null,
-                  onVerticalDragStart: _isMobile && !_screenLocked
+                  onVerticalDragStart: _isMobile && acceptsGestures
                       ? (details) => unawaited(
                           _startScreenAdjustment(
                             details,
@@ -2037,55 +2279,60 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                           ),
                         )
                       : null,
-                  onVerticalDragUpdate: _isMobile && !_screenLocked
+                  onVerticalDragUpdate: _isMobile && acceptsGestures
                       ? (details) => _updateScreenAdjustment(details, height)
                       : null,
-                  onVerticalDragEnd: _isMobile && !_screenLocked
+                  onVerticalDragEnd: _isMobile && acceptsGestures
                       ? (_) => _endScreenAdjustment()
                       : null,
-                  onVerticalDragCancel: _isMobile && !_screenLocked
+                  onVerticalDragCancel: _isMobile && acceptsGestures
                       ? () => _endScreenAdjustment(cancel: true)
                       : null,
-                  onLongPressStart: _screenLocked
+                  onLongPressStart: !acceptsGestures
                       ? null
                       : (_) {
                           _focusNode.requestFocus();
                           _setSpeedHold(_SpeedHoldSource.screen, true);
                         },
-                  onLongPressEnd: _screenLocked
+                  onLongPressEnd: !acceptsGestures
                       ? null
                       : (_) => _setSpeedHold(_SpeedHoldSource.screen, false),
                   child: Listener(
-                    onPointerSignal: _handleScroll,
+                    onPointerSignal: pip ? null : _handleScroll,
                     onPointerCancel: (_) =>
                         _setSpeedHold(_SpeedHoldSource.screen, false),
                     child: GestureDetector(
                       supportedDevices: const {PointerDeviceKind.mouse},
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        _focusNode.requestFocus();
-                        if (_input.clickToPause && !_screenLocked) {
-                          unawaited(
-                            _runShortcut(PlayerShortcutAction.togglePause),
-                          );
-                        } else {
-                          _toggleSurfaceControls();
-                        }
-                      },
+                      onTap: pip
+                          ? null
+                          : () {
+                              _focusNode.requestFocus();
+                              if (_input.clickToPause && !_screenLocked) {
+                                unawaited(
+                                  _runShortcut(
+                                    PlayerShortcutAction.togglePause,
+                                  ),
+                                );
+                              } else {
+                                _toggleSurfaceControls();
+                              }
+                            },
                       onDoubleTap:
-                          _input.doubleClickFullscreen && !_screenLocked
+                          _input.doubleClickFullscreen && acceptsGestures
                           ? () => unawaited(
                               _runShortcut(
                                 PlayerShortcutAction.toggleFullscreen,
                               ),
                             )
                           : null,
-                      onSecondaryTapUp: _input.rightClickMenu && !_screenLocked
+                      onSecondaryTapUp: _input.rightClickMenu && acceptsGestures
                           ? (details) => unawaited(
                               _showContextMenu(details.globalPosition),
                             )
                           : null,
                       child: ColoredBox(
+                        key: _videoBoundsKey,
                         color: idle
                             ? Colors.transparent
                             : ReelvaDesign.playerBackground,
@@ -2105,7 +2352,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                 ),
                 if (idle)
                   _buildEmptySurface(context)
-                else if (!_screenLocked)
+                else if (!_screenLocked && !pip)
                   Positioned.fill(
                     top: (height * 0.25).clamp(0.0, 80.0),
                     bottom: (height * 0.4).clamp(0.0, 156.0),
@@ -2117,7 +2364,29 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                       ),
                     ),
                   ),
-                if (!idle)
+                if (resource != null && session.rules != null)
+                  Positioned(
+                    bottom: _controlsVisible
+                        ? (height * 0.48).clamp(0.0, 164.0)
+                        : 16,
+                    right: 16,
+                    child: SafeArea(
+                      top: false,
+                      left: false,
+                      child: PlayerSkipPrompt(
+                        session: session,
+                        resource: resource,
+                        snapshot: snapshot,
+                        visible:
+                            _canOperateMedia &&
+                            acceptsGestures &&
+                            !_isExiting &&
+                            !_switchingEpisode &&
+                            ModalRoute.isCurrentOf(context) != false,
+                      ),
+                    ),
+                  ),
+                if (!idle && !pip)
                   Positioned(
                     key: const Key('player_overlay_header'),
                     top: 0,
@@ -2184,9 +2453,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                       ),
                     ),
                   ),
-                if (!idle && _isMobile)
+                if (!idle && _isMobile && !pip)
                   Positioned.fill(child: _buildMobileActions()),
-                if (!idle && _speedHolds.isNotEmpty && snapshot.rate == 3)
+                if (!idle &&
+                    !pip &&
+                    _speedHolds.isNotEmpty &&
+                    snapshot.rate == 3)
                   Positioned(
                     left: 0,
                     right: 0,
@@ -2216,7 +2488,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                       ),
                     ),
                   ),
-                if (!idle && _gestureFeedback != null)
+                if (!idle && !pip && _gestureFeedback != null)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: Center(
@@ -2260,7 +2532,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                       ),
                     ),
                   ),
-                if (_statisticsVisible && !idle)
+                if (_statisticsVisible && !idle && !pip)
                   Positioned.fill(
                     child: SafeArea(
                       minimum: const EdgeInsets.fromLTRB(12, 64, 12, 88),
@@ -2301,7 +2573,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
           0.0,
           double.infinity,
         );
-        final controls = idle
+        final controls = idle || _presentingPip
             ? null
             : _buildControls(snapshot, session.engine, overlay: true);
         return Padding(
@@ -2325,11 +2597,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
     final session = ref.watch(playerSessionProvider);
     final resource = _currentResource;
     final displayName = resource?.displayName ?? '播放器';
+    if (_isMobile) _pipRouteCurrent = ModalRoute.isCurrentOf(context) != false;
 
     return PopScope(
       canPop: _canPopAfterExit,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
+        if (didPop || _presentingPip) return;
         if (_screenLocked) {
           _toggleScreenLock();
           return;
@@ -2355,6 +2628,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
           final idle = snapshot.status == PlaybackStatus.idle;
           _syncVideoOrientation(snapshot);
           _syncWindowVideoSize(snapshot);
+          _schedulePipUpdate();
           final immersive = !idle || _isFullscreen;
 
           void handleReplayOrRetry() async {

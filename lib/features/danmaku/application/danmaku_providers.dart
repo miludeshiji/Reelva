@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../player/application/playback_rules_provider.dart';
 import '../../player/domain/playback_resource.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/domain/media_sidecar_adapter.dart';
@@ -24,6 +25,7 @@ final danmakuControllerProvider = Provider.autoDispose<DanmakuController>((
   final controller = DanmakuController(
     api: ref.watch(danmakuApiProvider),
     store: ref.watch(danmakuStoreProvider),
+    rulesStore: ref.watch(playbackRulesStoreProvider),
     localPicker: localFiles.pick,
     localLoader: (resource) async {
       if (resource.uri.scheme == 'file' || resource.libraryFileId == null) {

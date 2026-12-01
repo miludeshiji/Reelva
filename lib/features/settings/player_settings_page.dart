@@ -6,6 +6,7 @@ import '../../core/logging/app_logger.dart';
 import '../../shared/widgets/glass_widgets.dart';
 import '../player/application/player_settings_provider.dart';
 import '../player/domain/player_settings.dart';
+import '../player/infrastructure/android_player_pip.dart';
 import 'settings_subpages.dart';
 
 class PlayerSettingsPage extends ConsumerStatefulWidget {
@@ -19,6 +20,7 @@ class _PlayerSettingsPageState extends ConsumerState<PlayerSettingsPage> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _languages;
   late final TextEditingController _font;
+  late final Future<AndroidPipState> _pipStatus;
 
   PlayerSettings get _settings => ref.read(playerSettingsProvider);
 
@@ -27,6 +29,7 @@ class _PlayerSettingsPageState extends ConsumerState<PlayerSettingsPage> {
     super.initState();
     _languages = TextEditingController(text: _settings.subtitleLanguages);
     _font = TextEditingController(text: _settings.subtitleFont);
+    _pipStatus = const AndroidPlayerPip().status();
   }
 
   @override
@@ -189,6 +192,24 @@ class _PlayerSettingsPageState extends ConsumerState<PlayerSettingsPage> {
                   (settings) => settings.copyWith(autoPlayNextEpisode: value),
                 ),
               ),
+              if (AndroidPlayerPip.isAndroid)
+                FutureBuilder<AndroidPipState>(
+                  future: _pipStatus,
+                  builder: (context, snapshot) {
+                    if (snapshot.data?.supported != true) {
+                      return const SizedBox.shrink();
+                    }
+                    return _toggle(
+                      key: 'player_setting_auto_enter_picture_in_picture',
+                      title: '播放中回桌面自动进入画中画',
+                      value: _settings.autoEnterPictureInPicture,
+                      onChanged: (value) => _save(
+                        (settings) =>
+                            settings.copyWith(autoEnterPictureInPicture: value),
+                      ),
+                    );
+                  },
+                ),
               _choice(
                 key: 'player_setting_default_playback_rate',
                 label: '默认倍速',

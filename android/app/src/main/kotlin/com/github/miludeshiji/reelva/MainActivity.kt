@@ -1,7 +1,9 @@
 package com.github.miludeshiji.reelva
 
 import android.app.Activity
+import android.app.PictureInPictureUiState
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +12,9 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -37,6 +42,8 @@ class MainActivity : FlutterActivity() {
     private var appUpdateBridge: AppUpdateBridge? = null
     private var logExportBridge: LogExportBridge? = null
     private var playerScreenshotBridge: PlayerScreenshotBridge? = null
+    private var playerPipBridge: PlayerPipBridge? = null
+    private var offlineDownloadBridge: OfflineDownloadBridge? = null
     private var openListBridge: OpenListBridge? = null
     private var brightnessChannel: MethodChannel? = null
     private var brightnessBeforePlayback: Float? = null
@@ -52,6 +59,8 @@ class MainActivity : FlutterActivity() {
         appUpdateBridge = AppUpdateBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         logExportBridge = LogExportBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         playerScreenshotBridge = PlayerScreenshotBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        playerPipBridge = PlayerPipBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        offlineDownloadBridge = OfflineDownloadBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         openListBridge = OpenListBridge(flutterEngine.dartExecutor.binaryMessenger)
         lifecycleGeneration++
         externalVideoChannel = EventChannel(
@@ -119,6 +128,10 @@ class MainActivity : FlutterActivity() {
         logExportBridge = null
         playerScreenshotBridge?.close()
         playerScreenshotBridge = null
+        playerPipBridge?.close()
+        playerPipBridge = null
+        offlineDownloadBridge?.close()
+        offlineDownloadBridge = null
         openListBridge?.close()
         openListBridge = null
         lifecycleGeneration++
@@ -136,11 +149,51 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        playerPipBridge?.onDestroy()
         lifecycleGeneration++
         cleanupResources()
         resetScreenBrightness()
         ioExecutor.shutdown()
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playerPipBridge?.onResume()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        playerPipBridge?.onStart()
+    }
+
+    override fun onPause() {
+        playerPipBridge?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        playerPipBridge?.onStop()
+        super.onStop()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        playerPipBridge?.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        playerPipBridge?.onModeChanged(inPip)
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            pipState.isTransitioningToPip
+        ) {
+            playerPipBridge?.onEntering()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -195,6 +248,7 @@ class MainActivity : FlutterActivity() {
             "pickDanmaku" -> handlePickDocument(result, "*/*")
             "readDocument" -> handleReadDocument(call, result)
             "openRead" -> handleOpenRead(call, result)
+            "openPreviewRead" -> handleOpenRead(call, result, requireSeekable = true)
             "close" -> handleClose(call, result)
             "pickDirectory" -> handlePickDirectory(call, result)
             "listChildren" -> handleListChildren(call, result)
@@ -221,6 +275,7 @@ class MainActivity : FlutterActivity() {
 
         pendingPickerResult = result
         try {
+            playerPipBridge?.suspendAutoEnter()
             startActivityForResult(intent, REQUEST_CODE_PICK_VIDEO)
         } catch (e: SecurityException) {
             pendingPickerResult = null
@@ -878,7 +933,11 @@ class MainActivity : FlutterActivity() {
         result.success(granted)
     }
 
-    private fun handleOpenRead(call: MethodCall, result: MethodChannel.Result) {
+    private fun handleOpenRead(
+        call: MethodCall,
+        result: MethodChannel.Result,
+        requireSeekable: Boolean = false
+    ) {
         val uriString = call.argument<String>("uri")
         if (uriString.isNullOrBlank()) {
             result.error("INVALID_ARGUMENT", "URI cannot be empty", null)
@@ -933,6 +992,20 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 return@execute
+            }
+
+            if (requireSeekable) {
+                try {
+                    Os.lseek(pfd.fileDescriptor, 0L, OsConstants.SEEK_CUR)
+                } catch (_: ErrnoException) {
+                    try {
+                        pfd.close()
+                    } catch (_: java.io.IOException) {
+                        Log.w(TAG, "Failed to close non-seekable preview descriptor")
+                    }
+                    mainHandler.post { result.success(null) }
+                    return@execute
+                }
             }
 
             mainHandler.post {

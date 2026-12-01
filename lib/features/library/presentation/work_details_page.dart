@@ -8,6 +8,8 @@ import '../../../core/logging/app_logger.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/glass_widgets.dart';
 import '../../../shared/widgets/poster_image.dart';
+import '../../downloads/download_dialog.dart';
+import '../../downloads/offline_download_providers.dart';
 import '../../metadata/application/metadata_providers.dart';
 import '../../metadata/presentation/nfo_status_card.dart';
 import '../../sources/application/source_providers.dart';
@@ -91,6 +93,62 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
         });
       }
     }
+  }
+
+  Future<void> _downloadVersion(LibraryVersion version) async {
+    final controller = ref.read(offlineDownloadControllerProvider);
+    final selected = await showDialog<List<MediaEntry>>(
+      context: context,
+      builder: (context) => DownloadDialog(
+        controller: controller,
+        fileId: version.fileId,
+        fileName: version.fileName,
+      ),
+    );
+    if (selected == null || !mounted) return;
+    try {
+      final scheduled = await controller.enqueue(version.fileId, selected);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(scheduled ? '已保存下载任务' : '已加入队列，系统暂未启动下载'),
+          action: SnackBarAction(
+            label: '下载管理',
+            onPressed: () => context.push<void>('/downloads'),
+          ),
+        ),
+      );
+    } catch (error, stack) {
+      AppLogger.instance.error(
+        '创建下载任务失败',
+        error: error.runtimeType,
+        stackTrace: stack,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is MediaSourceException ? error.message : '无法创建下载任务，请重试',
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget? _downloadAction(LibraryVersion version) {
+    if (!supportsOfflineDownloads ||
+        !offlineSourceKinds.contains(version.sourceKind)) {
+      return null;
+    }
+    return IconButton(
+      tooltip: version.isOffline ? '已下载，选择字幕' : '离线下载',
+      icon: Icon(
+        version.isOffline
+            ? Icons.download_done_rounded
+            : Icons.download_rounded,
+      ),
+      onPressed: () => _downloadVersion(version),
+    );
   }
 
   Future<void> _openManualMatch(LibraryWork work) async {
@@ -402,7 +460,9 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
           version.available &&
           (!isSeries || (version.seasonNumber ?? 1) == selectedSeason),
     );
-    final firstAvailable = playable.isEmpty ? null : playable.first;
+    final firstAvailable =
+        playable.where((version) => version.isOffline).firstOrNull ??
+        playable.firstOrNull;
 
     final information = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -717,6 +777,7 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
   ) {
     final theme = Theme.of(context);
     final first = versions.first;
+    final download = versions.length == 1 ? _downloadAction(first) : null;
     final available = versions.any((version) => version.available);
     final resolving = versions.any(
       (version) => version.fileId == _resolvingFileId,
@@ -779,6 +840,16 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
                       ),
                     ),
                   ),
+                  if (download != null)
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: Material(
+                        color: const Color(0xAAFFFFFF),
+                        shape: const CircleBorder(),
+                        child: download,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -795,6 +866,7 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
             const Spacer(),
             Text(
               '${available ? '' : '不可用 · '}'
+              '${versions.any((version) => version.isOffline) ? '已下载 · ' : ''}'
               '${versions.length > 1 ? '${versions.length} 个版本' : first.sourceName}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -870,6 +942,7 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
   }) {
     final theme = Theme.of(context);
     final isResolving = _resolvingFileId == version.fileId;
+    final download = _downloadAction(version);
     var title = version.fileName;
     if (version.episodeNumber != null) {
       final epPrefix =
@@ -947,6 +1020,7 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
                   ),
                   if (!stackAction) ...[
                     const SizedBox(width: ReelvaDesign.space12),
+                    ?download,
                     playButton,
                   ],
                 ],
@@ -963,7 +1037,7 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
                   ),
                 ),
               Text(
-                '来源: ${version.sourceName}',
+                '来源: ${version.sourceName}${version.isOffline ? ' · 已下载' : ''}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: ReelvaDesign.muted,
                 ),
@@ -986,7 +1060,10 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
               ],
               if (stackAction) ...[
                 const SizedBox(height: ReelvaDesign.space12),
-                Align(alignment: Alignment.centerRight, child: playButton),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(children: [?download, playButton]),
+                ),
               ],
             ],
           );

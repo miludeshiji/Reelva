@@ -5,6 +5,7 @@ import '../domain/sync_models.dart';
 import '../domain/sync_transport.dart';
 import '../infrastructure/sync_repository.dart';
 import 'application_sync_service.dart';
+import 'playback_rules_sync_service.dart';
 
 /// 跨设备同步应用层服务
 ///
@@ -22,17 +23,20 @@ class SyncService {
     required this.repository,
     required this.transport,
     this.applicationSync,
+    this._playbackRulesSync,
   }) : _uploadOnly = false;
 
   SyncService.progressOnly({
     required this.repository,
     required this.transport,
     required this._uploadOnly,
-  }) : applicationSync = null;
+  }) : applicationSync = null,
+       _playbackRulesSync = null;
 
   final SyncRepository repository;
   final SyncTransport transport;
   final ApplicationSyncService? applicationSync;
+  final PlaybackRulesSyncService? _playbackRulesSync;
   final bool _uploadOnly;
 
   Future<SyncReport>? _activeSync;
@@ -77,6 +81,10 @@ class SyncService {
     if (configSync != null) {
       AppLogger.instance.info('同步应用配置与影视库索引', module: '同步');
       configurationApplied = await configSync.synchronize();
+    }
+    final rulesSync = _playbackRulesSync;
+    if (rulesSync != null) {
+      configurationApplied += await rulesSync.synchronize();
     }
     // 1. 捕获本地最新变更至出站待同步记录
     await repository.captureLocalChanges();

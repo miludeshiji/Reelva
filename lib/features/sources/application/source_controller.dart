@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/logging/app_logger.dart';
+import '../../../core/database/app_database.dart';
+import '../../downloads/offline_download_providers.dart';
 import '../../library/domain/library_work.dart';
 import '../../player/domain/playback_playlist_entry.dart';
 import '../../player/domain/playback_resource.dart';
@@ -423,33 +425,63 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
   ///
   /// 查询媒体文件 -> 检查所属启用的媒体源 -> 调用适配器解析播放 URI。
   /// UI 层不直接执行原生调用或数据库查询。已匹配剧集携带集名与按季集排序的播放列表。
-  Future<PlaybackResource> resolvePlayback(int fileId) async {
+  Future<PlaybackResource> resolvePlayback(int fileId) =>
+      _resolvePlayback(fileId);
+
+  Future<PlaybackResource> resolveDownloadedPlayback(int downloadId) async {
+    final item = await ref.read(offlineDownloadStoreProvider).get(downloadId);
+    if (item == null || item.parentId != null) {
+      throw const MediaSourceException('未找到离线视频副本');
+    }
+    return _resolvePlayback(item.fileId, selectedDownload: item);
+  }
+
+  Future<PlaybackResource> _resolvePlayback(
+    int fileId, {
+    OfflineDownload? selectedDownload,
+  }) async {
+    final downloads = ref.read(offlineDownloadStoreProvider);
+    final copy = selectedDownload ?? await downloads.completedFor(fileId);
+    final local = copy == null ? null : await downloads.resource(copy);
+    if (selectedDownload != null && local == null) {
+      throw const MediaSourceException('离线视频副本不可用，请重新下载');
+    }
     final repo = ref.read(mediaLibraryRepositoryProvider);
     final video = await repo.getVideo(fileId);
     if (video == null) {
+      if (local != null) return local;
       throw const MediaSourceException('未找到指定视频记录', code: 'video_not_found');
     }
 
-    final source = await repo.getSource(video.sourceId);
-    if (!source.enabled) {
-      throw const MediaSourceException(
-        '该媒体源已被停用，无法播放',
-        code: 'source_disabled',
-      );
-    }
-
-    final adapters = ref.read(sourceAdaptersProvider);
-    final adapter = adapters[source.kind];
-    if (adapter == null) {
-      throw MediaSourceException(
-        '未找到匹配的媒体源适配器: ${source.kind}',
-        code: 'adapter_not_found',
-      );
-    }
-
     try {
-      final resource = await adapter.resolvePlayback(source, video.externalId);
-      final fileName = video.fileName.isNotEmpty
+      final PlaybackResource resource;
+      if (local != null) {
+        resource = local;
+      } else {
+        final source = await repo.getSource(video.sourceId);
+        if (!source.enabled) {
+          throw const MediaSourceException(
+            '该媒体源已被停用，无法播放',
+            code: 'source_disabled',
+          );
+        }
+        final adapter = ref.read(sourceAdaptersProvider)[source.kind];
+        if (adapter == null) {
+          throw MediaSourceException(
+            '未找到匹配的媒体源适配器: ${source.kind}',
+            code: 'adapter_not_found',
+          );
+        }
+        resource = (await adapter.resolvePlayback(source, video.externalId))
+            .copyWith(
+              discoverSubtitles: () => discoverSourceSubtitles(
+                source: source,
+                adapter: adapter,
+                videoId: video.externalId,
+              ),
+            );
+      }
+      final fileName = local == null && video.fileName.isNotEmpty
           ? video.fileName
           : resource.fileName;
       var displayName = fileName;
@@ -466,7 +498,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
               (previous.fileId != fileId &&
                   version.available &&
                   (!previous.available ||
-                      (version.sourceName == video.sourceName &&
+                      (version.isOffline && !previous.isOffline) ||
+                      (version.isOffline == previous.isOffline &&
+                          version.sourceName == video.sourceName &&
                           previous.sourceName != video.sourceName)))) {
             episodes[key] = version;
           }
@@ -479,7 +513,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
               title: title == null || title.isEmpty
                   ? '第 ${version.episodeNumber} 集'
                   : title,
-              available: version.available,
+              available:
+                  version.available ||
+                  (local != null && version.fileId == fileId),
               seasonNumber: version.seasonNumber,
               episodeNumber: version.episodeNumber,
             ),
@@ -494,7 +530,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             PlaybackPlaylistEntry(
               fileId: fileId,
               title: displayName,
-              available: video.available,
+              available: local != null || video.available,
             ),
           );
         } else {
@@ -507,12 +543,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         fileName: fileName,
         playlist: List.unmodifiable(playlist),
         libraryFileId: () => fileId,
-        sourceId: source.id,
-        discoverSubtitles: () => discoverSourceSubtitles(
-          source: source,
-          adapter: adapter,
-          videoId: video.externalId,
-        ),
+        sourceId: video.sourceId,
       );
     } on MediaSourceException {
       rethrow;

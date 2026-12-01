@@ -10,6 +10,7 @@ import 'package:reelva/app/router.dart';
 import 'package:reelva/core/errors/error_handling.dart';
 import 'package:reelva/core/logging/app_logger.dart';
 import 'package:reelva/core/logging/app_log_store.dart';
+import 'package:reelva/features/downloads/android_download_entry.dart';
 import 'package:reelva/features/player/application/player_settings_provider.dart';
 import 'package:reelva/features/player/domain/player_settings.dart';
 import 'package:reelva/features/player/infrastructure/media_kit_player_engine.dart';
@@ -31,6 +32,9 @@ void _registerLicenses() {
     yield LicenseEntryWithLineBreaks(['Noto Sans CJK SC'], fontLicense);
   });
 }
+
+@pragma('vm:entry-point')
+Future<void> offlineDownloadMain() => runAndroidDownloads();
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -84,7 +88,7 @@ Future<void> main(List<String> arguments) async {
           () => PlayerSettingsController(initialSettings: playerSettings),
         ),
       ],
-      child: const ReelvaApp(),
+      child: const ReelvaApp(restoreOfflineDownloads: true),
     ),
   );
   AppLogger.instance.info('应用初始化完成', module: '启动');

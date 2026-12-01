@@ -7,5 +7,6 @@
     <!-- Keep ordinary library database backup, but never copy native credentials. -->
     <exclude domain="file" path="openlist/"/>
     <exclude domain="file" path="logs/"/>
+    <exclude domain="file" path="offline_downloads/"/>
     <exclude domain="root" path="app_webview/"/>
 </full-backup-content>

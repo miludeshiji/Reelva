@@ -6,6 +6,7 @@ import '../../sync/application/sync_providers.dart';
 import '../infrastructure/media_file_picker.dart';
 import '../infrastructure/media_kit_player_engine.dart';
 import 'playback_session.dart';
+import 'playback_rules_provider.dart';
 import 'player_settings_provider.dart';
 
 /// 跨平台本地文件选择器 Provider
@@ -17,6 +18,7 @@ final mediaFilePickerProvider = Provider<MediaFilePicker>((ref) {
 final playerSessionProvider = Provider.autoDispose<PlaybackSession>((ref) {
   final session = createMediaKitSession(
     settings: ref.read(playerSettingsProvider),
+    rulesStore: ref.watch(playbackRulesStoreProvider),
   );
   final progressRepo = ref.watch(playbackProgressRepositoryProvider);
   final syncController = ref.read(syncControllerProvider.notifier);
@@ -42,5 +44,6 @@ final playerSessionProvider = Provider.autoDispose<PlaybackSession>((ref) {
     videoBuilder: session.videoBuilder,
     maxVolume: session.maxVolume,
     adjustSubtitle: session.adjustSubtitle,
+    rules: session.rules,
   );
 });

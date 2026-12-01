@@ -89,7 +89,9 @@ final openListServiceProvider = Provider<OpenListService>((ref) {
   );
   ref.onDispose(() async {
     try {
-      await service.close();
+      await service.close(
+        closeCore: defaultTargetPlatform != TargetPlatform.android,
+      );
     } catch (error, stack) {
       AppLogger.instance.error('关闭网盘内核失败', error: error, stackTrace: stack);
     }

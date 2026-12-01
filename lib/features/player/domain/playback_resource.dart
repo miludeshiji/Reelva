@@ -20,6 +20,8 @@ class PlaybackResource {
     this.sourceId,
     this.discoverSubtitles,
     this.playlist = const [],
+    this.supportsRanges,
+    this.isOffline = false,
   }) : fileName = fileName ?? displayName;
 
   final Uri uri;
@@ -31,6 +33,12 @@ class PlaybackResource {
   final int? libraryFileId;
   final int? sourceId;
   final List<PlaybackPlaylistEntry> playlist;
+
+  /// 已确认的随机访问能力，未探测时为 null。
+  final bool? supportsRanges;
+
+  /// 本机离线副本，外挂字幕由 [discoverSubtitles] 返回用户选择的本机文件。
+  final bool isOffline;
 
   /// 按需枚举源目录中的外挂字幕，不随视频准备过程分配字幕租约。
   final Future<List<PlaybackResource>> Function()? discoverSubtitles;
@@ -58,6 +66,8 @@ class PlaybackResource {
     int? sourceId,
     Future<List<PlaybackResource>> Function()? discoverSubtitles,
     List<PlaybackPlaylistEntry>? playlist,
+    bool? supportsRanges,
+    bool? isOffline,
   }) {
     return PlaybackResource(
       uri: uri ?? this.uri,
@@ -73,6 +83,8 @@ class PlaybackResource {
       sourceId: sourceId ?? this.sourceId,
       discoverSubtitles: discoverSubtitles ?? this.discoverSubtitles,
       playlist: playlist ?? this.playlist,
+      supportsRanges: supportsRanges ?? this.supportsRanges,
+      isOffline: isOffline ?? this.isOffline,
     );
   }
 
@@ -91,6 +103,8 @@ class PlaybackResource {
           fileName == other.fileName &&
           libraryFileId == other.libraryFileId &&
           sourceId == other.sourceId &&
+          supportsRanges == other.supportsRanges &&
+          isOffline == other.isOffline &&
           listEquals(playlist, other.playlist) &&
           discoverSubtitles == other.discoverSubtitles &&
           prepare == other.prepare &&
@@ -105,6 +119,8 @@ class PlaybackResource {
     fileName,
     libraryFileId,
     sourceId,
+    supportsRanges,
+    isOffline,
     Object.hashAll(playlist),
     discoverSubtitles,
     prepare,

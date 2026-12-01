@@ -24,6 +24,7 @@ part 'app_database.g.dart';
     SyncLocalRegisters,
     SyncOutbox,
     SyncPending,
+    OfflineDownloads,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -32,16 +33,24 @@ class AppDatabase extends _$AppDatabase {
         executor ??
             driftDatabase(
               name: 'reelva',
-              native: !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
-                  ? const DriftNativeOptions(
-                      databaseDirectory: getApplicationSupportDirectory,
-                    )
-                  : null,
+              native: switch (kIsWeb ? null : defaultTargetPlatform) {
+                TargetPlatform.windows => const DriftNativeOptions(
+                  databaseDirectory: getApplicationSupportDirectory,
+                ),
+                TargetPlatform.android => DriftNativeOptions(
+                  setup: (db) {
+                    // 界面与下载服务各有一个 Flutter 引擎和数据库连接。
+                    db.execute('PRAGMA busy_timeout = 5000');
+                    db.execute('PRAGMA journal_mode = WAL');
+                  },
+                ),
+                _ => null,
+              },
             ),
       );
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -123,6 +132,10 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(works, works.backdropLocator);
         await m.addColumn(works, works.premiered);
         await m.addColumn(episodes, episodes.tmdbId);
+      }
+      if (from < 5) {
+        await m.createTable(offlineDownloads);
+        await m.createIndex(offlineDownloadsByFile);
       }
     },
     beforeOpen: (details) async {

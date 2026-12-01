@@ -321,6 +321,17 @@ class _DanmakuPanelState extends State<DanmakuPanel> {
                                 onChanged: (_) => controller.toggleEnabled(),
                               ),
                               _settings(controller),
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('屏蔽词'),
+                                trailing: const Icon(Icons.arrow_right),
+                                onTap: () => showDialog<void>(
+                                  context: context,
+                                  builder: (context) => _BlockedWordsDialog(
+                                    controller: controller,
+                                  ),
+                                ),
+                              ),
                               const Divider(),
                               Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -506,5 +517,123 @@ class _DanmakuPanelState extends State<DanmakuPanel> {
         ),
       ),
     ),
+  );
+}
+
+class _BlockedWordsDialog extends StatefulWidget {
+  const _BlockedWordsDialog({required this.controller});
+
+  final DanmakuController controller;
+
+  @override
+  State<_BlockedWordsDialog> createState() => _BlockedWordsDialogState();
+}
+
+class _BlockedWordsDialogState extends State<_BlockedWordsDialog> {
+  final _input = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run(widget.controller.loadBlockedWords, '读取屏蔽词失败，请重试'));
+  }
+
+  Future<void> _run(Future<void> Function() action, String error) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (_) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _add() {
+    final input = _input.text;
+    if (input.trim().isEmpty) return;
+    unawaited(
+      _run(() async {
+        await widget.controller.updateBlockedWord(input, enabled: true);
+        if (mounted && _input.text == input) _input.clear();
+      }, '保存屏蔽词失败，请重试'),
+    );
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final words = widget.controller.blockedWords.toList()..sort();
+      return AlertDialog(
+        title: const Text('弹幕屏蔽词'),
+        scrollable: true,
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      decoration: InputDecoration(
+                        labelText: '屏蔽包含该词的弹幕',
+                        errorText: _error,
+                      ),
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _add(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _saving ? null : _add,
+                    child: const Text('添加'),
+                  ),
+                ],
+              ),
+              for (final word in words)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(word),
+                  trailing: IconButton(
+                    tooltip: '移除屏蔽词',
+                    onPressed: _saving
+                        ? null
+                        : () => _run(
+                            () => widget.controller.updateBlockedWord(
+                              word,
+                              enabled: false,
+                            ),
+                            '移除屏蔽词失败，请重试',
+                          ),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('完成'),
+          ),
+        ],
+      );
+    },
   );
 }

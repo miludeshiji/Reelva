@@ -7,6 +7,8 @@ import '../../player/domain/playback_resource.dart';
 import '../domain/danmaku.dart';
 import '../infrastructure/danmaku_api.dart';
 import '../infrastructure/danmaku_store.dart';
+import '../../player/domain/playback_rules.dart';
+import '../../player/infrastructure/playback_rules_store.dart';
 
 class DanmakuController extends ChangeNotifier {
   DanmakuController({
@@ -15,13 +17,17 @@ class DanmakuController extends ChangeNotifier {
     required this.queryLoader,
     this.localLoader,
     this.localPicker,
-  });
+    this._rulesStore,
+  }) {
+    _rulesStore?.addListener(_changed);
+  }
 
   final DanmakuApi api;
   final DanmakuStore store;
   final Future<DanmakuQuery> Function(PlaybackResource) queryLoader;
   final Future<LocalDanmakuFile?> Function(PlaybackResource)? localLoader;
   final Future<LocalDanmakuFile?> Function()? localPicker;
+  final PlaybackRulesStore? _rulesStore;
   DanmakuSettings settings = const DanmakuSettings();
   DanmakuQuery? query;
   DanmakuEpisode? selected;
@@ -42,6 +48,27 @@ class DanmakuController extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
+  Set<String> get blockedWords => _rulesStore?.blockedWords ?? const {};
+
+  Future<void> loadBlockedWords() async => _rulesStore?.load();
+
+  Future<void> _loadPlaybackFilter() async {
+    try {
+      await loadBlockedWords();
+    } catch (_) {
+      /* 屏蔽规则存储不可用时仍可加载弹幕，设置中可以重试。 */
+    }
+  }
+
+  Future<void> updateBlockedWord(String input, {required bool enabled}) async {
+    final word = normalizeBlockedWord(input);
+    if (word.isEmpty) return;
+    await _rulesStore?.write(
+      PlaybackRulesDocument.wordKey(word),
+      enabled ? {'word': word} : null,
+    );
+  }
+
   bool _current(int generation) => !_disposed && generation == _generation;
   void _changed() {
     if (!_disposed) notifyListeners();
@@ -53,6 +80,7 @@ class DanmakuController extends ChangeNotifier {
     } catch (_) {
       /* 未保存过设置或平台存储不可用时保持默认关闭。 */
     }
+    if (settings.enabled) await _loadPlaybackFilter();
   }();
 
   int _startRequest() {
@@ -411,6 +439,10 @@ class DanmakuController extends ChangeNotifier {
   }) async {
     if (_disposed) return;
     final wasEnabled = settings.enabled;
+    if (!wasEnabled && next.enabled) {
+      await _loadPlaybackFilter();
+      if (_disposed) return;
+    }
     settings = next;
     if (wasEnabled && !next.enabled) _cancelRequest();
     final generation = _generation;
@@ -471,6 +503,7 @@ class DanmakuController extends ChangeNotifier {
     _disposed = true;
     ++_generation;
     _cancel?.cancel();
+    _rulesStore?.removeListener(_changed);
     super.dispose();
   }
 }

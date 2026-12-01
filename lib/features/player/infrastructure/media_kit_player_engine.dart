@@ -7,7 +7,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/logging/app_logger.dart';
+import '../application/playback_rules_controller.dart';
 import '../application/playback_session.dart';
+import '../domain/playback_chapter.dart';
 import '../domain/playback_resource.dart';
 import '../domain/playback_snapshot.dart';
 import '../domain/playback_statistics.dart';
@@ -19,6 +21,7 @@ import '../domain/subtitle_files.dart';
 import 'android_media_documents.dart';
 import 'mpv_player_configuration.dart';
 import 'mpv_shortcut_commands.dart';
+import 'playback_rules_store.dart';
 
 /// 初始化底层 media_kit 原生库（全局单次）
 void initializeMediaKit({String? libmpv}) {
@@ -30,11 +33,13 @@ PlaybackSession createMediaKitSession({
   Player? player,
   AndroidMediaDocuments? documents,
   PlayerSettings? settings,
+  PlaybackRulesStore? rulesStore,
 }) {
   final engine = MediaKitPlayerEngine(
     player: player,
     documents: documents,
     settings: settings,
+    rulesStore: rulesStore,
   );
   return PlaybackSession(
     engine: engine,
@@ -43,6 +48,7 @@ PlaybackSession createMediaKitSession({
     adjustSubtitle: engine._player.platform is NativePlayer
         ? engine._adjustSubtitle
         : null,
+    rules: engine._rules,
   );
 }
 
@@ -52,17 +58,28 @@ class MediaKitPlayerEngine implements PlayerEngine {
     Player? player,
     AndroidMediaDocuments? documents,
     PlayerSettings? settings,
+    PlaybackRulesStore? rulesStore,
   }) : _settings =
            settings ?? PlayerSettings.defaultsFor(defaultTargetPlatform),
        _documents = documents ?? const AndroidMediaDocuments() {
     _player =
         player ?? Player(configuration: mediaKitPlayerConfiguration(_settings));
+    if (rulesStore != null) {
+      _rules = PlaybackRulesController(
+        store: rulesStore,
+        snapshot: () => _snapshot,
+        readSelectedTrack: _readSelectedTrack,
+        resetTrack: _resetTrack,
+        seekPastRange: _seekPastRange,
+      )..addListener(_scheduleTrackRules);
+    }
     _initSubscriptions();
   }
 
   late final Player _player;
   final PlayerSettings _settings;
   final AndroidMediaDocuments _documents;
+  PlaybackRulesController? _rules;
 
   VideoController? _videoController;
   final StreamController<PlaybackSnapshot> _snapshotController =
@@ -75,6 +92,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> Function()? _activeRelease;
   StreamSubscription<String>? _resourceErrorSub;
   int _openEpoch = 0;
+  int _seekRevision = 0;
   bool _disposed = false;
   bool _isOpening = false;
   bool _appliedInitialRate = false;
@@ -84,7 +102,14 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> _operationQueue = Future<void>.value();
   final _subtitleLeases =
       <Uri, ({PlaybackResource resource, int? descriptor, String trackId})>{};
+  int _audioSelectionVersion = 0;
   int _subtitleSelectionVersion = 0;
+  final _manualTrackSelections = <bool>{};
+  final _seasonTrackIds = <bool, String>{};
+  String? _firstSidecarId;
+  String _fileName = '';
+  int? _trackRulesEpoch;
+  int? _metadataEpoch;
   bool _addingSubtitle = false;
   final _subtitleLogErrors = <String>{};
 
@@ -148,7 +173,17 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   void _syncStatus() {
     if (_isEventIgnored) return;
-    _updateSnapshot(_snapshot.copyWith(status: _computeActiveStatus()));
+    final status = _computeActiveStatus();
+    _updateSnapshot(
+      _snapshot.copyWith(
+        status: status,
+        position:
+            status == PlaybackStatus.completed &&
+                _snapshot.duration > Duration.zero
+            ? _snapshot.duration
+            : null,
+      ),
+    );
   }
 
   void _initSubscriptions() {
@@ -187,7 +222,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
         }
         if (_isEventIgnored) return;
         _updateSnapshot(
-          _snapshot.copyWith(status: _computeActiveStatus(), position: pos),
+          _snapshot.copyWith(
+            status: _computeActiveStatus(),
+            position:
+                _player.state.completed && _snapshot.duration > Duration.zero
+                ? _snapshot.duration
+                : pos,
+          ),
         );
       }),
     );
@@ -199,6 +240,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
           _snapshot.copyWith(status: _computeActiveStatus(), duration: dur),
         );
         _checkResumeRange(dur);
+        _scheduleMediaMetadata();
       }),
     );
 
@@ -294,6 +336,9 @@ class MediaKitPlayerEngine implements PlayerEngine {
       return PlaybackTrack(
         id: t.id,
         label: _formatTrackLabel(t.id, t.title, t.language, isSubtitle: false),
+        title: t.title,
+        language: t.language,
+        codec: t.codec,
       );
     }).toList();
 
@@ -301,6 +346,9 @@ class MediaKitPlayerEngine implements PlayerEngine {
       return PlaybackTrack(
         id: t.id,
         label: _formatTrackLabel(t.id, t.title, t.language, isSubtitle: true),
+        title: t.title,
+        language: t.language,
+        codec: t.codec,
       );
     }).toList();
 
@@ -311,6 +359,168 @@ class MediaKitPlayerEngine implements PlayerEngine {
         audioTrackId: () => track.audio.id,
         subtitleTrackId: () => track.subtitle.id,
       ),
+    );
+    _scheduleTrackRules();
+  }
+
+  bool get _canSelectTracks =>
+      !_isEventIgnored &&
+      !_isOpening &&
+      _snapshot.status != PlaybackStatus.completed;
+
+  void _scheduleTrackRules() {
+    final rules = _rules;
+    final epoch = _openEpoch;
+    if (rules == null || !_canSelectTracks || _trackRulesEpoch == epoch) return;
+    if (_seasonTrackIds.isEmpty &&
+        rules.trackRule(true) == null &&
+        rules.trackRule(false) == null) {
+      return;
+    }
+    _trackRulesEpoch = epoch;
+    unawaited(
+      _enqueue(() async {
+        if (_trackRulesEpoch == epoch) _trackRulesEpoch = null;
+        for (final audio in const [true, false]) {
+          if (epoch != _openEpoch || !_canSelectTracks) return;
+          if (_manualTrackSelections.contains(audio)) continue;
+          final match = rules
+              .trackRule(audio)
+              ?.match(
+                audio ? _snapshot.audioTracks : _snapshot.subtitleTracks,
+                audio: audio,
+                fileName: _fileName,
+              );
+          if (match == _seasonTrackIds[audio]) continue;
+          if (match == null) {
+            _seasonTrackIds.remove(audio);
+          } else {
+            _seasonTrackIds[audio] = match;
+          }
+          await _selectTrack(audio, match ?? _globalTrack(audio));
+        }
+      }).catchError((Object error, StackTrace stack) {
+        AppLogger.instance.error('应用本季轨道偏好失败', error: error, stackTrace: stack);
+      }),
+    );
+  }
+
+  String _globalTrack(bool audio) => audio ? 'auto' : _firstSidecarId ?? 'auto';
+
+  Future<PlaybackTrack?> _readSelectedTrack(bool audio) {
+    final epoch = _openEpoch;
+    return _enqueue(() async {
+      if (epoch != _openEpoch || !_canSelectTracks) return null;
+      var id = audio ? _snapshot.audioTrackId : _snapshot.subtitleTrackId;
+      final native = _player.platform;
+      // media_kit 可能记录的是“自动”选项，读取 libmpv 的实际轨道。
+      if (native is NativePlayer && id != 'no' && id != 'off') {
+        final selected = await native.getProperty(audio ? 'aid' : 'sid');
+        if (epoch != _openEpoch) return null;
+        if (selected.isNotEmpty && selected != 'no') id = selected;
+      }
+      final tracks = audio ? _snapshot.audioTracks : _snapshot.subtitleTracks;
+      return tracks.where((track) => track.id == id).firstOrNull;
+    });
+  }
+
+  Future<void> _resetTrack(bool audio, Future<void> persisted) async {
+    final epoch = _openEpoch;
+    final version = audio ? _audioSelectionVersion : _subtitleSelectionVersion;
+    await persisted;
+    await _enqueue(() async {
+      if (epoch != _openEpoch ||
+          !_canSelectTracks ||
+          version !=
+              (audio ? _audioSelectionVersion : _subtitleSelectionVersion)) {
+        return;
+      }
+      _manualTrackSelections.remove(audio);
+      _seasonTrackIds.remove(audio);
+      await _selectTrack(audio, _globalTrack(audio));
+    });
+  }
+
+  Future<void> _selectTrack(bool audio, String id) async {
+    if (audio) {
+      final track = _player.state.tracks.audio
+          .where((track) => track.id == id)
+          .firstOrNull;
+      await _player.setAudioTrack(
+        track ?? AudioTrack(id == 'off' ? 'no' : id, null, null),
+      );
+    } else {
+      final track = _player.state.tracks.subtitle
+          .where((track) => track.id == id)
+          .firstOrNull;
+      await _player.setSubtitleTrack(
+        track ?? SubtitleTrack(id == 'off' ? 'no' : id, null, null),
+      );
+    }
+  }
+
+  void _scheduleMediaMetadata() {
+    final native = _player.platform;
+    final epoch = _openEpoch;
+    if (!_canSelectTracks ||
+        _snapshot.duration <= Duration.zero ||
+        _metadataEpoch == epoch) {
+      return;
+    }
+    if (native is! NativePlayer) {
+      _rules?.setMediaMetadataReady(null);
+      return;
+    }
+    _metadataEpoch = epoch;
+    unawaited(
+      _enqueue(() async {
+        try {
+          if (epoch != _openEpoch || !_canSelectTracks) return;
+          final count =
+              int.tryParse(await native.getProperty('chapter-list/count')) ?? 0;
+          final titles = <Duration, String>{};
+          for (var index = 0; index < count; index++) {
+            if (epoch != _openEpoch || _disposed) return;
+            final time = double.tryParse(
+              await native.getProperty('chapter-list/$index/time'),
+            );
+            if (time == null || !time.isFinite || time < 0) continue;
+            final start = Duration(milliseconds: (time * 1000).round());
+            titles[start] = await native.getProperty(
+              'chapter-list/$index/title',
+            );
+          }
+          final bytes = _rules == null
+              ? null
+              : int.tryParse(await native.getProperty('file-size'));
+          if (epoch != _openEpoch || !_canSelectTracks) return;
+          final duration = _snapshot.duration;
+          final starts = titles.keys.where((start) => start < duration).toList()
+            ..sort();
+          _updateSnapshot(
+            _snapshot.copyWith(
+              chapters: List.unmodifiable([
+                for (var index = 0; index < starts.length; index++)
+                  PlaybackChapter(
+                    title: titles[starts[index]]!,
+                    start: starts[index],
+                    end: index + 1 < starts.length
+                        ? starts[index + 1]
+                        : duration,
+                  ),
+              ]),
+            ),
+          );
+          _rules?.setMediaMetadataReady(bytes);
+        } finally {
+          if (_metadataEpoch == epoch) _metadataEpoch = null;
+        }
+      }).catchError((Object error, StackTrace stack) {
+        AppLogger.instance.error('读取播放章节失败', error: error, stackTrace: stack);
+        if (epoch == _openEpoch && !_disposed) {
+          _rules?.setMediaMetadataReady(null);
+        }
+      }),
     );
   }
 
@@ -342,6 +552,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     if (!_snapshotController.isClosed) {
       _snapshotController.add(next);
     }
+    _rules?.observeSnapshot(next);
   }
 
   void _setPlaybackError(String message, {bool recoverable = false}) {
@@ -417,10 +628,16 @@ class MediaKitPlayerEngine implements PlayerEngine {
       '开始打开媒体：请求=$epoch，fileId=${resource.libraryFileId}，续播=${resumeAt?.inSeconds ?? 0}s',
       module: '播放器',
     );
+    _audioSelectionVersion = 0;
     _subtitleSelectionVersion = 0;
+    _manualTrackSelections.clear();
+    _seasonTrackIds.clear();
+    _firstSidecarId = null;
+    _fileName = resource.fileName;
     _isOpening = true;
     _pendingResumeAt = resumeAt;
     _recoverableErrorPosition = null;
+    _rules?.open(resource);
 
     final isResolving =
         resource.uri.isScheme('content') || resource.prepare != null;
@@ -437,6 +654,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
         errorMessage: () => null,
         audioTracks: const [],
         subtitleTracks: const [],
+        chapters: const [],
         audioTrackId: () => null,
         subtitleTrackId: () => null,
       ),
@@ -538,12 +756,15 @@ class MediaKitPlayerEngine implements PlayerEngine {
         final nativePlayer = _player.platform;
         if (nativePlayer is NativePlayer) {
           // 等待视频控制器就绪后应用，避免平台初始化覆盖用户偏好。
+          await nativePlayer.setProperty('aid', 'auto');
+          await nativePlayer.setProperty('sid', 'auto');
           for (final entry in mpvPlayerProperties(_settings).entries) {
             await nativePlayer.setProperty(
               entry.key,
               entry.key == 'sub-auto' &&
-                      resource.discoverSubtitles != null &&
-                      !resource.uri.isScheme('file')
+                      (resource.isOffline ||
+                          resource.discoverSubtitles != null &&
+                              !resource.uri.isScheme('file'))
                   ? 'no'
                   : entry.value,
             );
@@ -620,10 +841,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
         _setPlaybackError(_safeErrorMessage(e));
         return;
       }
+      if (_disposed || epoch != _openEpoch) return;
+      _updateSnapshot(_snapshot.copyWith(duration: _player.state.duration));
       _syncStatus();
       _syncTracks(_player.state.tracks, _player.state.track);
       _syncVideoSize(_player.state.videoParams);
       _checkResumeRange(_player.state.duration);
+      _scheduleMediaMetadata();
       AppLogger.instance.info(
         '媒体已打开并请求播放：请求=$epoch，耗时=${watch.elapsedMilliseconds}ms',
         module: '播放器',
@@ -636,19 +860,20 @@ class MediaKitPlayerEngine implements PlayerEngine {
     final discover = video.discoverSubtitles;
     // 可直接访问的本地目录仍由 libmpv 枚举，保留其配套字幕等原有能力。
     if (discover == null ||
-        video.uri.isScheme('file') ||
+        (!video.isOffline && video.uri.isScheme('file')) ||
         _settings.subtitleAutoLoad == TrackAutoLoad.disabled) {
       return;
     }
-    final selectionVersion = _subtitleSelectionVersion;
     try {
       final subtitles = (await discover())
           .where(
-            (subtitle) => matchesSubtitle(
-              video.fileName,
-              subtitle.fileName,
-              _settings.subtitleAutoLoad,
-            ),
+            (subtitle) =>
+                video.isOffline ||
+                matchesSubtitle(
+                  video.fileName,
+                  subtitle.fileName,
+                  _settings.subtitleAutoLoad,
+                ),
           )
           .toList();
       subtitles.sort((a, b) {
@@ -674,7 +899,11 @@ class MediaKitPlayerEngine implements PlayerEngine {
             subtitle,
             epoch,
             select: () =>
-                !selected && selectionVersion == _subtitleSelectionVersion,
+                !selected &&
+                !_manualTrackSelections.contains(false) &&
+                !_seasonTrackIds.containsKey(false) &&
+                _rules?.trackRule(false)?.disabled != true,
+            automatic: true,
           );
           selected = selected || loaded;
         } catch (error, stackTrace) {
@@ -697,6 +926,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
   @override
   Future<void> loadSubtitle(PlaybackResource resource) {
     _subtitleSelectionVersion++;
+    _manualTrackSelections.add(false);
     return _loadSubtitle(resource, _openEpoch, select: () => true).then((_) {});
   }
 
@@ -704,6 +934,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     PlaybackResource resource,
     int epoch, {
     required bool Function() select,
+    bool automatic = false,
   }) async {
     if (_disposed || epoch != _openEpoch || _isEventIgnored) return false;
     PlaybackResource? lease;
@@ -725,6 +956,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
         final previous = _subtitleLeases[resource.uri];
         if (previous != null) {
           if (identical(lease, previous.resource)) lease = null;
+          if (automatic) _firstSidecarId ??= previous.trackId;
           if (select()) {
             await _player.setSubtitleTrack(
               SubtitleTrack(previous.trackId, null, null),
@@ -738,6 +970,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
         try {
           if (native is NativePlayer) {
             final before = await _nativeSubtitleIds(native);
+            if (_disposed || epoch != _openEpoch) return false;
             await native.command([
               'sub-add',
               target,
@@ -768,6 +1001,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
           descriptor: descriptor,
           trackId: trackId,
         );
+        if (automatic) _firstSidecarId ??= trackId;
         retained = true;
         _syncTracks(_player.state.tracks, _player.state.track);
         return true;
@@ -836,13 +1070,64 @@ class MediaKitPlayerEngine implements PlayerEngine {
     if (_disposed || _snapshot.status == PlaybackStatus.error) {
       return Future.value();
     }
+    final epoch = _openEpoch;
+    ++_seekRevision;
+    _rules?.noteSeek(position);
     return _enqueue(() async {
-      if (_disposed || _snapshot.status == PlaybackStatus.error) return;
+      if (_disposed ||
+          epoch != _openEpoch ||
+          _snapshot.status == PlaybackStatus.error) {
+        return;
+      }
       try {
         await _player.seek(position);
       } catch (e, st) {
         AppLogger.instance.error('底层跳转进度异常', error: e, stackTrace: st);
         _setPlaybackError(_safeErrorMessage(e));
+      }
+    });
+  }
+
+  Future<void> _seekPastRange(
+    PlaybackSkipRange range, {
+    required bool finish,
+    required bool automatic,
+  }) {
+    final epoch = _openEpoch;
+    final seekRevision = _seekRevision;
+    return _enqueue(() async {
+      if (epoch != _openEpoch ||
+          seekRevision != _seekRevision ||
+          !_canSelectTracks ||
+          !range.contains(_snapshot.position) ||
+          _rules?.canSeekPast(range, automatic: automatic) != true ||
+          automatic && _snapshot.status != PlaybackStatus.playing) {
+        return;
+      }
+      final native = _player.platform;
+      final ending = finish && range.end == _snapshot.duration;
+      // 播完最后不足半秒，让原生 EOF 走原来的完播、进度和连播流。
+      final end = ending
+          ? range.end - const Duration(milliseconds: 450)
+          : range.end;
+      if (end > _snapshot.position) {
+        if (native is NativePlayer) {
+          await native.command([
+            'seek',
+            (end.inMicroseconds / 1000000).toStringAsFixed(6),
+            'absolute+exact',
+          ]);
+        } else {
+          await _player.seek(end);
+        }
+      }
+      if (ending &&
+          epoch == _openEpoch &&
+          seekRevision == _seekRevision &&
+          !_disposed &&
+          !_player.state.completed &&
+          _snapshot.status == PlaybackStatus.paused) {
+        await _player.play();
       }
     });
   }
@@ -880,21 +1165,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
   @override
   Future<void> setAudioTrack(String id) {
     if (_disposed) return Future.value();
+    final epoch = _openEpoch;
+    _audioSelectionVersion++;
+    _manualTrackSelections.add(true);
     return _enqueue(() async {
-      if (_disposed) return;
+      if (_disposed || epoch != _openEpoch) return;
       try {
-        final AudioTrack track;
-        if (id == 'auto') {
-          track = AudioTrack.auto();
-        } else if (id == 'no' || id == 'off') {
-          track = AudioTrack.no();
-        } else {
-          track = _player.state.tracks.audio.firstWhere(
-            (t) => t.id == id,
-            orElse: () => AudioTrack(id, null, null),
-          );
-        }
-        await _player.setAudioTrack(track);
+        await _selectTrack(true, id);
       } catch (e, st) {
         AppLogger.instance.error('底层设置音频轨道异常', error: e, stackTrace: st);
         _setPlaybackError(_safeErrorMessage(e));
@@ -904,23 +1181,14 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   @override
   Future<void> setSubtitleTrack(String id) {
-    _subtitleSelectionVersion++;
     if (_disposed) return Future.value();
+    final epoch = _openEpoch;
+    _subtitleSelectionVersion++;
+    _manualTrackSelections.add(false);
     return _enqueue(() async {
-      if (_disposed) return;
+      if (_disposed || epoch != _openEpoch) return;
       try {
-        final SubtitleTrack track;
-        if (id == 'auto') {
-          track = SubtitleTrack.auto();
-        } else if (id == 'no' || id == 'off') {
-          track = SubtitleTrack.no();
-        } else {
-          track = _player.state.tracks.subtitle.firstWhere(
-            (t) => t.id == id,
-            orElse: () => SubtitleTrack(id, null, null),
-          );
-        }
-        await _player.setSubtitleTrack(track);
+        await _selectTrack(false, id);
       } catch (e, st) {
         AppLogger.instance.error('底层设置字幕轨道异常', error: e, stackTrace: st);
         _setPlaybackError(_safeErrorMessage(e));
@@ -1070,8 +1338,9 @@ class MediaKitPlayerEngine implements PlayerEngine {
   @override
   Future<void> executeShortcut(PlayerShortcutAction action) {
     if (_disposed) return Future.value();
+    final epoch = _openEpoch;
     return _enqueue(() async {
-      if (_disposed) return;
+      if (_disposed || epoch != _openEpoch) return;
       final nativePlayer = _player.platform;
       if (nativePlayer is! NativePlayer) throw UnsupportedError('当前播放后端不支持此操作');
       for (final command in mpvShortcutCommands(
@@ -1079,6 +1348,17 @@ class MediaKitPlayerEngine implements PlayerEngine {
         android: defaultTargetPlatform == TargetPlatform.android,
       )) {
         await nativePlayer.command(command);
+      }
+      if (action == PlayerShortcutAction.abLoop && _rules != null) {
+        final start = double.tryParse(
+          await nativePlayer.getProperty('ab-loop-a'),
+        );
+        final end = double.tryParse(
+          await nativePlayer.getProperty('ab-loop-b'),
+        );
+        if (!_disposed && epoch == _openEpoch) {
+          _rules!.setAbLoopActive(start != null && end != null);
+        }
       }
     });
   }
@@ -1093,6 +1373,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     _isOpening = false;
     _pendingResumeAt = null;
     _recoverableErrorPosition = null;
+    _rules?.open(null);
     _updateSnapshot(
       PlaybackSnapshot(
         status: PlaybackStatus.idle,
@@ -1123,6 +1404,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     _pendingResumeAt = null;
     _recoverableErrorPosition = null;
     _openEpoch++;
+    _rules?.dispose();
 
     _disposeFuture = _enqueue(() async {
       for (final sub in _subscriptions) {

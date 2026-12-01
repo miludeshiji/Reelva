@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'playback_chapter.dart';
+
 /// 播放器运行状态枚举
 enum PlaybackStatus {
   /// 空闲状态（初始或已停止）
@@ -30,13 +32,22 @@ enum PlaybackStatus {
 /// 媒体轨道描述值对象（音频/字幕）
 @immutable
 class PlaybackTrack {
-  const PlaybackTrack({required this.id, required this.label});
+  const PlaybackTrack({
+    required this.id,
+    required this.label,
+    this.language,
+    this.title,
+    this.codec,
+  });
 
   /// 轨道唯一标识（如底层索引、'auto' 或 'no'/'off'）
   final String id;
 
   /// 用户可读的友好轨道名称（如 "英语 (aac)" 或 "简体中文"）
   final String label;
+  final String? language;
+  final String? title;
+  final String? codec;
 
   @override
   bool operator ==(Object other) =>
@@ -44,10 +55,13 @@ class PlaybackTrack {
       other is PlaybackTrack &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          label == other.label;
+          label == other.label &&
+          language == other.language &&
+          title == other.title &&
+          codec == other.codec;
 
   @override
-  int get hashCode => Object.hash(id, label);
+  int get hashCode => Object.hash(id, label, language, title, codec);
 
   @override
   String toString() => 'PlaybackTrack(id: $id, label: $label)';
@@ -68,6 +82,7 @@ class PlaybackSnapshot {
     this.errorMessage,
     this.audioTracks = const [],
     this.subtitleTracks = const [],
+    this.chapters = const [],
     this.audioTrackId,
     this.subtitleTrackId,
     this.progressErrorMessage,
@@ -103,6 +118,7 @@ class PlaybackSnapshot {
 
   /// 可用字幕轨道列表
   final List<PlaybackTrack> subtitleTracks;
+  final List<PlaybackChapter> chapters;
 
   /// 当前选中的音频轨道 ID
   final String? audioTrackId;
@@ -133,6 +149,7 @@ class PlaybackSnapshot {
     String? Function()? errorMessage,
     List<PlaybackTrack>? audioTracks,
     List<PlaybackTrack>? subtitleTracks,
+    List<PlaybackChapter>? chapters,
     String? Function()? audioTrackId,
     String? Function()? subtitleTrackId,
     String? Function()? progressErrorMessage,
@@ -149,6 +166,7 @@ class PlaybackSnapshot {
       errorMessage: errorMessage != null ? errorMessage() : this.errorMessage,
       audioTracks: audioTracks ?? this.audioTracks,
       subtitleTracks: subtitleTracks ?? this.subtitleTracks,
+      chapters: chapters ?? this.chapters,
       audioTrackId: audioTrackId != null ? audioTrackId() : this.audioTrackId,
       subtitleTrackId: subtitleTrackId != null
           ? subtitleTrackId()
@@ -187,6 +205,7 @@ class PlaybackSnapshot {
           errorMessage == other.errorMessage &&
           listEquals(audioTracks, other.audioTracks) &&
           listEquals(subtitleTracks, other.subtitleTracks) &&
+          listEquals(chapters, other.chapters) &&
           audioTrackId == other.audioTrackId &&
           subtitleTrackId == other.subtitleTrackId &&
           progressErrorMessage == other.progressErrorMessage;
@@ -204,6 +223,7 @@ class PlaybackSnapshot {
     errorMessage,
     Object.hashAll(audioTracks),
     Object.hashAll(subtitleTracks),
+    Object.hashAll(chapters),
     audioTrackId,
     subtitleTrackId,
     progressErrorMessage,

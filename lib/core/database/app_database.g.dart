@@ -7741,6 +7741,836 @@ class SyncPendingCompanion extends UpdateCompanion<SyncPendingData> {
   }
 }
 
+class $OfflineDownloadsTable extends OfflineDownloads
+    with TableInfo<$OfflineDownloadsTable, OfflineDownload> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OfflineDownloadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _parentIdMeta = const VerificationMeta(
+    'parentId',
+  );
+  @override
+  late final GeneratedColumn<int> parentId = GeneratedColumn<int>(
+    'parent_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES offline_downloads (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  @override
+  late final GeneratedColumn<int> sourceId = GeneratedColumn<int>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileIdMeta = const VerificationMeta('fileId');
+  @override
+  late final GeneratedColumn<int> fileId = GeneratedColumn<int>(
+    'file_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _locatorMeta = const VerificationMeta(
+    'locator',
+  );
+  @override
+  late final GeneratedColumn<String> locator = GeneratedColumn<String>(
+    'locator',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _catalogSizeMeta = const VerificationMeta(
+    'catalogSize',
+  );
+  @override
+  late final GeneratedColumn<int> catalogSize = GeneratedColumn<int>(
+    'catalog_size',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _catalogModifiedAtMeta = const VerificationMeta(
+    'catalogModifiedAt',
+  );
+  @override
+  late final GeneratedColumn<int> catalogModifiedAt = GeneratedColumn<int>(
+    'catalog_modified_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _catalogEtagMeta = const VerificationMeta(
+    'catalogEtag',
+  );
+  @override
+  late final GeneratedColumn<String> catalogEtag = GeneratedColumn<String>(
+    'catalog_etag',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<OfflineDownloadState, String>
+  state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  ).withConverter<OfflineDownloadState>($OfflineDownloadsTable.$converterstate);
+  static const VerificationMeta _downloadedBytesMeta = const VerificationMeta(
+    'downloadedBytes',
+  );
+  @override
+  late final GeneratedColumn<int> downloadedBytes = GeneratedColumn<int>(
+    'downloaded_bytes',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _totalBytesMeta = const VerificationMeta(
+    'totalBytes',
+  );
+  @override
+  late final GeneratedColumn<int> totalBytes = GeneratedColumn<int>(
+    'total_bytes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentIdentityMeta = const VerificationMeta(
+    'contentIdentity',
+  );
+  @override
+  late final GeneratedColumn<String> contentIdentity = GeneratedColumn<String>(
+    'content_identity',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _errorMeta = const VerificationMeta('error');
+  @override
+  late final GeneratedColumn<String> error = GeneratedColumn<String>(
+    'error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    parentId,
+    sourceId,
+    fileId,
+    locator,
+    name,
+    catalogSize,
+    catalogModifiedAt,
+    catalogEtag,
+    state,
+    downloadedBytes,
+    totalBytes,
+    contentIdentity,
+    error,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'offline_downloads';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OfflineDownload> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('parent_id')) {
+      context.handle(
+        _parentIdMeta,
+        parentId.isAcceptableOrUnknown(data['parent_id']!, _parentIdMeta),
+      );
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('file_id')) {
+      context.handle(
+        _fileIdMeta,
+        fileId.isAcceptableOrUnknown(data['file_id']!, _fileIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fileIdMeta);
+    }
+    if (data.containsKey('locator')) {
+      context.handle(
+        _locatorMeta,
+        locator.isAcceptableOrUnknown(data['locator']!, _locatorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_locatorMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('catalog_size')) {
+      context.handle(
+        _catalogSizeMeta,
+        catalogSize.isAcceptableOrUnknown(
+          data['catalog_size']!,
+          _catalogSizeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('catalog_modified_at')) {
+      context.handle(
+        _catalogModifiedAtMeta,
+        catalogModifiedAt.isAcceptableOrUnknown(
+          data['catalog_modified_at']!,
+          _catalogModifiedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('catalog_etag')) {
+      context.handle(
+        _catalogEtagMeta,
+        catalogEtag.isAcceptableOrUnknown(
+          data['catalog_etag']!,
+          _catalogEtagMeta,
+        ),
+      );
+    }
+    if (data.containsKey('downloaded_bytes')) {
+      context.handle(
+        _downloadedBytesMeta,
+        downloadedBytes.isAcceptableOrUnknown(
+          data['downloaded_bytes']!,
+          _downloadedBytesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('total_bytes')) {
+      context.handle(
+        _totalBytesMeta,
+        totalBytes.isAcceptableOrUnknown(data['total_bytes']!, _totalBytesMeta),
+      );
+    }
+    if (data.containsKey('content_identity')) {
+      context.handle(
+        _contentIdentityMeta,
+        contentIdentity.isAcceptableOrUnknown(
+          data['content_identity']!,
+          _contentIdentityMeta,
+        ),
+      );
+    }
+    if (data.containsKey('error')) {
+      context.handle(
+        _errorMeta,
+        error.isAcceptableOrUnknown(data['error']!, _errorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  OfflineDownload map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OfflineDownload(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      parentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}parent_id'],
+      ),
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_id'],
+      )!,
+      fileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_id'],
+      )!,
+      locator: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}locator'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      catalogSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}catalog_size'],
+      ),
+      catalogModifiedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}catalog_modified_at'],
+      ),
+      catalogEtag: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}catalog_etag'],
+      ),
+      state: $OfflineDownloadsTable.$converterstate.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}state'],
+        )!,
+      ),
+      downloadedBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}downloaded_bytes'],
+      )!,
+      totalBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}total_bytes'],
+      ),
+      contentIdentity: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_identity'],
+      ),
+      error: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error'],
+      ),
+    );
+  }
+
+  @override
+  $OfflineDownloadsTable createAlias(String alias) {
+    return $OfflineDownloadsTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<OfflineDownloadState, String, String>
+  $converterstate = const EnumNameConverter<OfflineDownloadState>(
+    OfflineDownloadState.values,
+  );
+}
+
+class OfflineDownload extends DataClass implements Insertable<OfflineDownload> {
+  final int id;
+  final int? parentId;
+  final int sourceId;
+  final int fileId;
+  final String locator;
+  final String name;
+  final int? catalogSize;
+  final int? catalogModifiedAt;
+  final String? catalogEtag;
+  final OfflineDownloadState state;
+  final int downloadedBytes;
+  final int? totalBytes;
+  final String? contentIdentity;
+  final String? error;
+  const OfflineDownload({
+    required this.id,
+    this.parentId,
+    required this.sourceId,
+    required this.fileId,
+    required this.locator,
+    required this.name,
+    this.catalogSize,
+    this.catalogModifiedAt,
+    this.catalogEtag,
+    required this.state,
+    required this.downloadedBytes,
+    this.totalBytes,
+    this.contentIdentity,
+    this.error,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    if (!nullToAbsent || parentId != null) {
+      map['parent_id'] = Variable<int>(parentId);
+    }
+    map['source_id'] = Variable<int>(sourceId);
+    map['file_id'] = Variable<int>(fileId);
+    map['locator'] = Variable<String>(locator);
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || catalogSize != null) {
+      map['catalog_size'] = Variable<int>(catalogSize);
+    }
+    if (!nullToAbsent || catalogModifiedAt != null) {
+      map['catalog_modified_at'] = Variable<int>(catalogModifiedAt);
+    }
+    if (!nullToAbsent || catalogEtag != null) {
+      map['catalog_etag'] = Variable<String>(catalogEtag);
+    }
+    {
+      map['state'] = Variable<String>(
+        $OfflineDownloadsTable.$converterstate.toSql(state),
+      );
+    }
+    map['downloaded_bytes'] = Variable<int>(downloadedBytes);
+    if (!nullToAbsent || totalBytes != null) {
+      map['total_bytes'] = Variable<int>(totalBytes);
+    }
+    if (!nullToAbsent || contentIdentity != null) {
+      map['content_identity'] = Variable<String>(contentIdentity);
+    }
+    if (!nullToAbsent || error != null) {
+      map['error'] = Variable<String>(error);
+    }
+    return map;
+  }
+
+  OfflineDownloadsCompanion toCompanion(bool nullToAbsent) {
+    return OfflineDownloadsCompanion(
+      id: Value(id),
+      parentId: parentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(parentId),
+      sourceId: Value(sourceId),
+      fileId: Value(fileId),
+      locator: Value(locator),
+      name: Value(name),
+      catalogSize: catalogSize == null && nullToAbsent
+          ? const Value.absent()
+          : Value(catalogSize),
+      catalogModifiedAt: catalogModifiedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(catalogModifiedAt),
+      catalogEtag: catalogEtag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(catalogEtag),
+      state: Value(state),
+      downloadedBytes: Value(downloadedBytes),
+      totalBytes: totalBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(totalBytes),
+      contentIdentity: contentIdentity == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentIdentity),
+      error: error == null && nullToAbsent
+          ? const Value.absent()
+          : Value(error),
+    );
+  }
+
+  factory OfflineDownload.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OfflineDownload(
+      id: serializer.fromJson<int>(json['id']),
+      parentId: serializer.fromJson<int?>(json['parentId']),
+      sourceId: serializer.fromJson<int>(json['sourceId']),
+      fileId: serializer.fromJson<int>(json['fileId']),
+      locator: serializer.fromJson<String>(json['locator']),
+      name: serializer.fromJson<String>(json['name']),
+      catalogSize: serializer.fromJson<int?>(json['catalogSize']),
+      catalogModifiedAt: serializer.fromJson<int?>(json['catalogModifiedAt']),
+      catalogEtag: serializer.fromJson<String?>(json['catalogEtag']),
+      state: $OfflineDownloadsTable.$converterstate.fromJson(
+        serializer.fromJson<String>(json['state']),
+      ),
+      downloadedBytes: serializer.fromJson<int>(json['downloadedBytes']),
+      totalBytes: serializer.fromJson<int?>(json['totalBytes']),
+      contentIdentity: serializer.fromJson<String?>(json['contentIdentity']),
+      error: serializer.fromJson<String?>(json['error']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'parentId': serializer.toJson<int?>(parentId),
+      'sourceId': serializer.toJson<int>(sourceId),
+      'fileId': serializer.toJson<int>(fileId),
+      'locator': serializer.toJson<String>(locator),
+      'name': serializer.toJson<String>(name),
+      'catalogSize': serializer.toJson<int?>(catalogSize),
+      'catalogModifiedAt': serializer.toJson<int?>(catalogModifiedAt),
+      'catalogEtag': serializer.toJson<String?>(catalogEtag),
+      'state': serializer.toJson<String>(
+        $OfflineDownloadsTable.$converterstate.toJson(state),
+      ),
+      'downloadedBytes': serializer.toJson<int>(downloadedBytes),
+      'totalBytes': serializer.toJson<int?>(totalBytes),
+      'contentIdentity': serializer.toJson<String?>(contentIdentity),
+      'error': serializer.toJson<String?>(error),
+    };
+  }
+
+  OfflineDownload copyWith({
+    int? id,
+    Value<int?> parentId = const Value.absent(),
+    int? sourceId,
+    int? fileId,
+    String? locator,
+    String? name,
+    Value<int?> catalogSize = const Value.absent(),
+    Value<int?> catalogModifiedAt = const Value.absent(),
+    Value<String?> catalogEtag = const Value.absent(),
+    OfflineDownloadState? state,
+    int? downloadedBytes,
+    Value<int?> totalBytes = const Value.absent(),
+    Value<String?> contentIdentity = const Value.absent(),
+    Value<String?> error = const Value.absent(),
+  }) => OfflineDownload(
+    id: id ?? this.id,
+    parentId: parentId.present ? parentId.value : this.parentId,
+    sourceId: sourceId ?? this.sourceId,
+    fileId: fileId ?? this.fileId,
+    locator: locator ?? this.locator,
+    name: name ?? this.name,
+    catalogSize: catalogSize.present ? catalogSize.value : this.catalogSize,
+    catalogModifiedAt: catalogModifiedAt.present
+        ? catalogModifiedAt.value
+        : this.catalogModifiedAt,
+    catalogEtag: catalogEtag.present ? catalogEtag.value : this.catalogEtag,
+    state: state ?? this.state,
+    downloadedBytes: downloadedBytes ?? this.downloadedBytes,
+    totalBytes: totalBytes.present ? totalBytes.value : this.totalBytes,
+    contentIdentity: contentIdentity.present
+        ? contentIdentity.value
+        : this.contentIdentity,
+    error: error.present ? error.value : this.error,
+  );
+  OfflineDownload copyWithCompanion(OfflineDownloadsCompanion data) {
+    return OfflineDownload(
+      id: data.id.present ? data.id.value : this.id,
+      parentId: data.parentId.present ? data.parentId.value : this.parentId,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      fileId: data.fileId.present ? data.fileId.value : this.fileId,
+      locator: data.locator.present ? data.locator.value : this.locator,
+      name: data.name.present ? data.name.value : this.name,
+      catalogSize: data.catalogSize.present
+          ? data.catalogSize.value
+          : this.catalogSize,
+      catalogModifiedAt: data.catalogModifiedAt.present
+          ? data.catalogModifiedAt.value
+          : this.catalogModifiedAt,
+      catalogEtag: data.catalogEtag.present
+          ? data.catalogEtag.value
+          : this.catalogEtag,
+      state: data.state.present ? data.state.value : this.state,
+      downloadedBytes: data.downloadedBytes.present
+          ? data.downloadedBytes.value
+          : this.downloadedBytes,
+      totalBytes: data.totalBytes.present
+          ? data.totalBytes.value
+          : this.totalBytes,
+      contentIdentity: data.contentIdentity.present
+          ? data.contentIdentity.value
+          : this.contentIdentity,
+      error: data.error.present ? data.error.value : this.error,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineDownload(')
+          ..write('id: $id, ')
+          ..write('parentId: $parentId, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('fileId: $fileId, ')
+          ..write('locator: $locator, ')
+          ..write('name: $name, ')
+          ..write('catalogSize: $catalogSize, ')
+          ..write('catalogModifiedAt: $catalogModifiedAt, ')
+          ..write('catalogEtag: $catalogEtag, ')
+          ..write('state: $state, ')
+          ..write('downloadedBytes: $downloadedBytes, ')
+          ..write('totalBytes: $totalBytes, ')
+          ..write('contentIdentity: $contentIdentity, ')
+          ..write('error: $error')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    parentId,
+    sourceId,
+    fileId,
+    locator,
+    name,
+    catalogSize,
+    catalogModifiedAt,
+    catalogEtag,
+    state,
+    downloadedBytes,
+    totalBytes,
+    contentIdentity,
+    error,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OfflineDownload &&
+          other.id == this.id &&
+          other.parentId == this.parentId &&
+          other.sourceId == this.sourceId &&
+          other.fileId == this.fileId &&
+          other.locator == this.locator &&
+          other.name == this.name &&
+          other.catalogSize == this.catalogSize &&
+          other.catalogModifiedAt == this.catalogModifiedAt &&
+          other.catalogEtag == this.catalogEtag &&
+          other.state == this.state &&
+          other.downloadedBytes == this.downloadedBytes &&
+          other.totalBytes == this.totalBytes &&
+          other.contentIdentity == this.contentIdentity &&
+          other.error == this.error);
+}
+
+class OfflineDownloadsCompanion extends UpdateCompanion<OfflineDownload> {
+  final Value<int> id;
+  final Value<int?> parentId;
+  final Value<int> sourceId;
+  final Value<int> fileId;
+  final Value<String> locator;
+  final Value<String> name;
+  final Value<int?> catalogSize;
+  final Value<int?> catalogModifiedAt;
+  final Value<String?> catalogEtag;
+  final Value<OfflineDownloadState> state;
+  final Value<int> downloadedBytes;
+  final Value<int?> totalBytes;
+  final Value<String?> contentIdentity;
+  final Value<String?> error;
+  const OfflineDownloadsCompanion({
+    this.id = const Value.absent(),
+    this.parentId = const Value.absent(),
+    this.sourceId = const Value.absent(),
+    this.fileId = const Value.absent(),
+    this.locator = const Value.absent(),
+    this.name = const Value.absent(),
+    this.catalogSize = const Value.absent(),
+    this.catalogModifiedAt = const Value.absent(),
+    this.catalogEtag = const Value.absent(),
+    this.state = const Value.absent(),
+    this.downloadedBytes = const Value.absent(),
+    this.totalBytes = const Value.absent(),
+    this.contentIdentity = const Value.absent(),
+    this.error = const Value.absent(),
+  });
+  OfflineDownloadsCompanion.insert({
+    this.id = const Value.absent(),
+    this.parentId = const Value.absent(),
+    required int sourceId,
+    required int fileId,
+    required String locator,
+    required String name,
+    this.catalogSize = const Value.absent(),
+    this.catalogModifiedAt = const Value.absent(),
+    this.catalogEtag = const Value.absent(),
+    required OfflineDownloadState state,
+    this.downloadedBytes = const Value.absent(),
+    this.totalBytes = const Value.absent(),
+    this.contentIdentity = const Value.absent(),
+    this.error = const Value.absent(),
+  }) : sourceId = Value(sourceId),
+       fileId = Value(fileId),
+       locator = Value(locator),
+       name = Value(name),
+       state = Value(state);
+  static Insertable<OfflineDownload> custom({
+    Expression<int>? id,
+    Expression<int>? parentId,
+    Expression<int>? sourceId,
+    Expression<int>? fileId,
+    Expression<String>? locator,
+    Expression<String>? name,
+    Expression<int>? catalogSize,
+    Expression<int>? catalogModifiedAt,
+    Expression<String>? catalogEtag,
+    Expression<String>? state,
+    Expression<int>? downloadedBytes,
+    Expression<int>? totalBytes,
+    Expression<String>? contentIdentity,
+    Expression<String>? error,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (parentId != null) 'parent_id': parentId,
+      if (sourceId != null) 'source_id': sourceId,
+      if (fileId != null) 'file_id': fileId,
+      if (locator != null) 'locator': locator,
+      if (name != null) 'name': name,
+      if (catalogSize != null) 'catalog_size': catalogSize,
+      if (catalogModifiedAt != null) 'catalog_modified_at': catalogModifiedAt,
+      if (catalogEtag != null) 'catalog_etag': catalogEtag,
+      if (state != null) 'state': state,
+      if (downloadedBytes != null) 'downloaded_bytes': downloadedBytes,
+      if (totalBytes != null) 'total_bytes': totalBytes,
+      if (contentIdentity != null) 'content_identity': contentIdentity,
+      if (error != null) 'error': error,
+    });
+  }
+
+  OfflineDownloadsCompanion copyWith({
+    Value<int>? id,
+    Value<int?>? parentId,
+    Value<int>? sourceId,
+    Value<int>? fileId,
+    Value<String>? locator,
+    Value<String>? name,
+    Value<int?>? catalogSize,
+    Value<int?>? catalogModifiedAt,
+    Value<String?>? catalogEtag,
+    Value<OfflineDownloadState>? state,
+    Value<int>? downloadedBytes,
+    Value<int?>? totalBytes,
+    Value<String?>? contentIdentity,
+    Value<String?>? error,
+  }) {
+    return OfflineDownloadsCompanion(
+      id: id ?? this.id,
+      parentId: parentId ?? this.parentId,
+      sourceId: sourceId ?? this.sourceId,
+      fileId: fileId ?? this.fileId,
+      locator: locator ?? this.locator,
+      name: name ?? this.name,
+      catalogSize: catalogSize ?? this.catalogSize,
+      catalogModifiedAt: catalogModifiedAt ?? this.catalogModifiedAt,
+      catalogEtag: catalogEtag ?? this.catalogEtag,
+      state: state ?? this.state,
+      downloadedBytes: downloadedBytes ?? this.downloadedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      contentIdentity: contentIdentity ?? this.contentIdentity,
+      error: error ?? this.error,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (parentId.present) {
+      map['parent_id'] = Variable<int>(parentId.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<int>(sourceId.value);
+    }
+    if (fileId.present) {
+      map['file_id'] = Variable<int>(fileId.value);
+    }
+    if (locator.present) {
+      map['locator'] = Variable<String>(locator.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (catalogSize.present) {
+      map['catalog_size'] = Variable<int>(catalogSize.value);
+    }
+    if (catalogModifiedAt.present) {
+      map['catalog_modified_at'] = Variable<int>(catalogModifiedAt.value);
+    }
+    if (catalogEtag.present) {
+      map['catalog_etag'] = Variable<String>(catalogEtag.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(
+        $OfflineDownloadsTable.$converterstate.toSql(state.value),
+      );
+    }
+    if (downloadedBytes.present) {
+      map['downloaded_bytes'] = Variable<int>(downloadedBytes.value);
+    }
+    if (totalBytes.present) {
+      map['total_bytes'] = Variable<int>(totalBytes.value);
+    }
+    if (contentIdentity.present) {
+      map['content_identity'] = Variable<String>(contentIdentity.value);
+    }
+    if (error.present) {
+      map['error'] = Variable<String>(error.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OfflineDownloadsCompanion(')
+          ..write('id: $id, ')
+          ..write('parentId: $parentId, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('fileId: $fileId, ')
+          ..write('locator: $locator, ')
+          ..write('name: $name, ')
+          ..write('catalogSize: $catalogSize, ')
+          ..write('catalogModifiedAt: $catalogModifiedAt, ')
+          ..write('catalogEtag: $catalogEtag, ')
+          ..write('state: $state, ')
+          ..write('downloadedBytes: $downloadedBytes, ')
+          ..write('totalBytes: $totalBytes, ')
+          ..write('contentIdentity: $contentIdentity, ')
+          ..write('error: $error')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -7763,6 +8593,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $SyncLocalRegistersTable(this);
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
   late final $SyncPendingTable syncPending = $SyncPendingTable(this);
+  late final $OfflineDownloadsTable offlineDownloads = $OfflineDownloadsTable(
+    this,
+  );
+  late final Index offlineDownloadsByFile = Index(
+    'offline_downloads_by_file',
+    'CREATE INDEX IF NOT EXISTS offline_downloads_by_file ON offline_downloads (file_id, parent_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -7783,6 +8620,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     syncLocalRegisters,
     syncOutbox,
     syncPending,
+    offlineDownloads,
+    offlineDownloadsByFile,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -7862,6 +8701,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('external_ids', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'offline_downloads',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('offline_downloads', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -14029,6 +14875,511 @@ typedef $$SyncPendingTableProcessedTableManager =
       SyncPendingData,
       PrefetchHooks Function()
     >;
+typedef $$OfflineDownloadsTableCreateCompanionBuilder =
+    OfflineDownloadsCompanion Function({
+      Value<int> id,
+      Value<int?> parentId,
+      required int sourceId,
+      required int fileId,
+      required String locator,
+      required String name,
+      Value<int?> catalogSize,
+      Value<int?> catalogModifiedAt,
+      Value<String?> catalogEtag,
+      required OfflineDownloadState state,
+      Value<int> downloadedBytes,
+      Value<int?> totalBytes,
+      Value<String?> contentIdentity,
+      Value<String?> error,
+    });
+typedef $$OfflineDownloadsTableUpdateCompanionBuilder =
+    OfflineDownloadsCompanion Function({
+      Value<int> id,
+      Value<int?> parentId,
+      Value<int> sourceId,
+      Value<int> fileId,
+      Value<String> locator,
+      Value<String> name,
+      Value<int?> catalogSize,
+      Value<int?> catalogModifiedAt,
+      Value<String?> catalogEtag,
+      Value<OfflineDownloadState> state,
+      Value<int> downloadedBytes,
+      Value<int?> totalBytes,
+      Value<String?> contentIdentity,
+      Value<String?> error,
+    });
+
+final class $$OfflineDownloadsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $OfflineDownloadsTable, OfflineDownload> {
+  $$OfflineDownloadsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $OfflineDownloadsTable _parentIdTable(_$AppDatabase db) => db
+      .offlineDownloads
+      .createAlias('offline_downloads__parent_id__offline_downloads__id');
+
+  $$OfflineDownloadsTableProcessedTableManager? get parentId {
+    final $_column = $_itemColumn<int>('parent_id');
+    if ($_column == null) return null;
+    final manager = $$OfflineDownloadsTableTableManager(
+      $_db,
+      $_db.offlineDownloads,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_parentIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$OfflineDownloadsTableFilterComposer
+    extends Composer<_$AppDatabase, $OfflineDownloadsTable> {
+  $$OfflineDownloadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileId => $composableBuilder(
+    column: $table.fileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get locator => $composableBuilder(
+    column: $table.locator,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get catalogSize => $composableBuilder(
+    column: $table.catalogSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get catalogModifiedAt => $composableBuilder(
+    column: $table.catalogModifiedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get catalogEtag => $composableBuilder(
+    column: $table.catalogEtag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    OfflineDownloadState,
+    OfflineDownloadState,
+    String
+  >
+  get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get downloadedBytes => $composableBuilder(
+    column: $table.downloadedBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get totalBytes => $composableBuilder(
+    column: $table.totalBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentIdentity => $composableBuilder(
+    column: $table.contentIdentity,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$OfflineDownloadsTableFilterComposer get parentId {
+    final $$OfflineDownloadsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.offlineDownloads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$OfflineDownloadsTableFilterComposer(
+            $db: $db,
+            $table: $db.offlineDownloads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OfflineDownloadsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OfflineDownloadsTable> {
+  $$OfflineDownloadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileId => $composableBuilder(
+    column: $table.fileId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get locator => $composableBuilder(
+    column: $table.locator,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get catalogSize => $composableBuilder(
+    column: $table.catalogSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get catalogModifiedAt => $composableBuilder(
+    column: $table.catalogModifiedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get catalogEtag => $composableBuilder(
+    column: $table.catalogEtag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get downloadedBytes => $composableBuilder(
+    column: $table.downloadedBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get totalBytes => $composableBuilder(
+    column: $table.totalBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentIdentity => $composableBuilder(
+    column: $table.contentIdentity,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$OfflineDownloadsTableOrderingComposer get parentId {
+    final $$OfflineDownloadsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.offlineDownloads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$OfflineDownloadsTableOrderingComposer(
+            $db: $db,
+            $table: $db.offlineDownloads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OfflineDownloadsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OfflineDownloadsTable> {
+  $$OfflineDownloadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get sourceId =>
+      $composableBuilder(column: $table.sourceId, builder: (column) => column);
+
+  GeneratedColumn<int> get fileId =>
+      $composableBuilder(column: $table.fileId, builder: (column) => column);
+
+  GeneratedColumn<String> get locator =>
+      $composableBuilder(column: $table.locator, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get catalogSize => $composableBuilder(
+    column: $table.catalogSize,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get catalogModifiedAt => $composableBuilder(
+    column: $table.catalogModifiedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get catalogEtag => $composableBuilder(
+    column: $table.catalogEtag,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<OfflineDownloadState, String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<int> get downloadedBytes => $composableBuilder(
+    column: $table.downloadedBytes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get totalBytes => $composableBuilder(
+    column: $table.totalBytes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentIdentity => $composableBuilder(
+    column: $table.contentIdentity,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get error =>
+      $composableBuilder(column: $table.error, builder: (column) => column);
+
+  $$OfflineDownloadsTableAnnotationComposer get parentId {
+    final $$OfflineDownloadsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.parentId,
+      referencedTable: $db.offlineDownloads,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$OfflineDownloadsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.offlineDownloads,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$OfflineDownloadsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $OfflineDownloadsTable,
+          OfflineDownload,
+          $$OfflineDownloadsTableFilterComposer,
+          $$OfflineDownloadsTableOrderingComposer,
+          $$OfflineDownloadsTableAnnotationComposer,
+          $$OfflineDownloadsTableCreateCompanionBuilder,
+          $$OfflineDownloadsTableUpdateCompanionBuilder,
+          (OfflineDownload, $$OfflineDownloadsTableReferences),
+          OfflineDownload,
+          PrefetchHooks Function({bool parentId})
+        > {
+  $$OfflineDownloadsTableTableManager(
+    _$AppDatabase db,
+    $OfflineDownloadsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OfflineDownloadsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OfflineDownloadsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OfflineDownloadsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> parentId = const Value.absent(),
+                Value<int> sourceId = const Value.absent(),
+                Value<int> fileId = const Value.absent(),
+                Value<String> locator = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<int?> catalogSize = const Value.absent(),
+                Value<int?> catalogModifiedAt = const Value.absent(),
+                Value<String?> catalogEtag = const Value.absent(),
+                Value<OfflineDownloadState> state = const Value.absent(),
+                Value<int> downloadedBytes = const Value.absent(),
+                Value<int?> totalBytes = const Value.absent(),
+                Value<String?> contentIdentity = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+              }) => OfflineDownloadsCompanion(
+                id: id,
+                parentId: parentId,
+                sourceId: sourceId,
+                fileId: fileId,
+                locator: locator,
+                name: name,
+                catalogSize: catalogSize,
+                catalogModifiedAt: catalogModifiedAt,
+                catalogEtag: catalogEtag,
+                state: state,
+                downloadedBytes: downloadedBytes,
+                totalBytes: totalBytes,
+                contentIdentity: contentIdentity,
+                error: error,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> parentId = const Value.absent(),
+                required int sourceId,
+                required int fileId,
+                required String locator,
+                required String name,
+                Value<int?> catalogSize = const Value.absent(),
+                Value<int?> catalogModifiedAt = const Value.absent(),
+                Value<String?> catalogEtag = const Value.absent(),
+                required OfflineDownloadState state,
+                Value<int> downloadedBytes = const Value.absent(),
+                Value<int?> totalBytes = const Value.absent(),
+                Value<String?> contentIdentity = const Value.absent(),
+                Value<String?> error = const Value.absent(),
+              }) => OfflineDownloadsCompanion.insert(
+                id: id,
+                parentId: parentId,
+                sourceId: sourceId,
+                fileId: fileId,
+                locator: locator,
+                name: name,
+                catalogSize: catalogSize,
+                catalogModifiedAt: catalogModifiedAt,
+                catalogEtag: catalogEtag,
+                state: state,
+                downloadedBytes: downloadedBytes,
+                totalBytes: totalBytes,
+                contentIdentity: contentIdentity,
+                error: error,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$OfflineDownloadsTable, OfflineDownload>(table),
+                  $$OfflineDownloadsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({parentId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (parentId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.parentId,
+                        referencedTable: $$OfflineDownloadsTableReferences
+                            ._parentIdTable(db),
+                        referencedColumn: $$OfflineDownloadsTableReferences
+                            ._parentIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$OfflineDownloadsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $OfflineDownloadsTable,
+      OfflineDownload,
+      $$OfflineDownloadsTableFilterComposer,
+      $$OfflineDownloadsTableOrderingComposer,
+      $$OfflineDownloadsTableAnnotationComposer,
+      $$OfflineDownloadsTableCreateCompanionBuilder,
+      $$OfflineDownloadsTableUpdateCompanionBuilder,
+      (OfflineDownload, $$OfflineDownloadsTableReferences),
+      OfflineDownload,
+      PrefetchHooks Function({bool parentId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -14063,4 +15414,6 @@ class $AppDatabaseManager {
       $$SyncOutboxTableTableManager(_db, _db.syncOutbox);
   $$SyncPendingTableTableManager get syncPending =>
       $$SyncPendingTableTableManager(_db, _db.syncPending);
+  $$OfflineDownloadsTableTableManager get offlineDownloads =>
+      $$OfflineDownloadsTableTableManager(_db, _db.offlineDownloads);
 }

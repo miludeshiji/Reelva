@@ -378,14 +378,21 @@ class OpenListService {
     }
   }
 
-  Future<void> close() async {
+  Future<void> close({bool closeCore = true}) async {
     if (_closed) return;
     _closed = true;
     final initialization = _initializing;
     if (initialization == null) return;
     try {
       await initialization;
-      await _data('close', const {});
+      if (closeCore) {
+        await _data('close', const {});
+      } else {
+        // Android 的界面和下载引擎共享同一个进程内的网盘内核。
+        await Future.wait([
+          for (final task in _tasks.keys.toList()) cancel(task),
+        ]);
+      }
     } finally {
       _initializing = null;
     }

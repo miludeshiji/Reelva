@@ -29,8 +29,9 @@ class DanmakuTimeline {
 
   Iterable<DanmakuComment> takeThrough(
     int timeMs,
-    DanmakuSettings settings,
-  ) sync* {
+    DanmakuSettings settings, {
+    Set<String> blockedWords = const {},
+  }) sync* {
     while (_index < comments.length && comments[_index].timeMs <= timeMs) {
       final comment = comments[_index++];
       if ((!settings.showTop && comment.mode == 5) ||
@@ -38,6 +39,10 @@ class DanmakuTimeline {
           (!settings.showBilibili && comment.bilibili) ||
           (!settings.showOther && !comment.bilibili)) {
         continue;
+      }
+      if (blockedWords.isNotEmpty) {
+        final text = comment.text.toLowerCase();
+        if (blockedWords.any(text.contains)) continue;
       }
       final second = comment.timeMs ~/ 1000;
       if (_densitySecond != second) {

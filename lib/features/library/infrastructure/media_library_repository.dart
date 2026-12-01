@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/database/tables.dart';
 import '../../metadata/domain/directory_context_resolver.dart';
 import '../../metadata/domain/matching_file.dart';
 import '../../metadata/domain/match_decision.dart';
@@ -1306,7 +1307,8 @@ class MediaLibraryRepository {
     );
   }
 
-  static const _workBaseSelectSql = '''
+  static const _workBaseSelectSql =
+      '''
     SELECT 
       w.id,
       w.type,
@@ -1326,7 +1328,7 @@ class MediaLibraryRepository {
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE ms.enabled = 1 AND me.is_directory = 0 AND (
+        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0 AND (
           ma.work_id = w.id OR
           ma.episode_id IN (
             SELECT e2.id FROM episodes e2
@@ -1336,12 +1338,12 @@ class MediaLibraryRepository {
         )
       ) as version_count,
       (
-        SELECT MAX(CASE WHEN me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0 THEN 1 ELSE 0 END)
+        SELECT MAX(CASE WHEN $libraryPlayableFileSql THEN 1 ELSE 0 END)
         FROM media_assignments ma
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE ms.enabled = 1 AND me.is_directory = 0 AND (
+        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0 AND (
           ma.work_id = w.id OR
           ma.episode_id IN (
             SELECT e2.id FROM episodes e2
@@ -1416,7 +1418,7 @@ class MediaLibraryRepository {
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE ms.enabled = 1 AND me.is_directory = 0
+        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0
           ${unmatchedOnly ? "AND mf.parse_state != 'extra'" : ''} AND (
           ma.work_id = w.id OR
           ma.episode_id IN (
@@ -1441,6 +1443,7 @@ class MediaLibraryRepository {
             db.mediaFiles,
             db.mediaEntries,
             db.mediaSources,
+            db.offlineDownloads,
             db.seasons,
             db.episodes,
           },
@@ -1466,7 +1469,7 @@ class MediaLibraryRepository {
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE ms.enabled = 1 AND me.is_directory = 0 AND (
+        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0 AND (
           ma.work_id = w.id OR
           ma.episode_id IN (
             SELECT e2.id FROM episodes e2
@@ -1489,6 +1492,7 @@ class MediaLibraryRepository {
             db.mediaFiles,
             db.mediaEntries,
             db.mediaSources,
+            db.offlineDownloads,
             db.seasons,
             db.episodes,
           },
@@ -1510,12 +1514,15 @@ class MediaLibraryRepository {
       WHERE w.id = ?
     ''';
 
-    const versionsQueryStr = '''
+    const versionsQueryStr =
+        '''
       SELECT 
         mf.id as file_id,
         me.name as file_name,
         ms.name as source_name,
-        (CASE WHEN me.available = 1 AND ms.enabled = 1 AND me.is_directory = 0 THEN 1 ELSE 0 END) as is_available,
+        ms.kind as source_kind,
+        $libraryOfflineCopySql as is_offline,
+        $libraryPlayableFileSql as is_available,
         ma.edition_label,
         (CASE 
           WHEN ms.enabled = 0 THEN COALESCE(ms.error_message, 'Source is disabled')
@@ -1531,7 +1538,7 @@ class MediaLibraryRepository {
       JOIN media_sources ms ON ms.id = me.source_id
       LEFT JOIN episodes ep ON ep.id = ma.episode_id
       LEFT JOIN seasons s ON s.id = ep.season_id
-      WHERE ms.enabled = 1 AND me.is_directory = 0 AND (
+      WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0 AND (
         ma.work_id = ? OR
         s.series_id = ?
       )
@@ -1549,6 +1556,7 @@ class MediaLibraryRepository {
       db.mediaFiles,
       db.mediaEntries,
       db.mediaSources,
+      db.offlineDownloads,
       db.seasons,
       db.episodes,
     };
@@ -1580,6 +1588,8 @@ class MediaLibraryRepository {
               fileName: v.read<String>('file_name'),
               sourceName: v.read<String>('source_name'),
               available: isAvail,
+              isOffline: v.read<int>('is_offline') == 1,
+              sourceKind: v.read<String>('source_kind'),
               editionLabel: v.readNullable<String>('edition_label'),
               sourceError: v.readNullable<String>('source_error'),
               episodeTitle: v.readNullable<String>('episode_title'),

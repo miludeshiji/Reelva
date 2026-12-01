@@ -131,6 +131,8 @@ class LibraryVersion {
     required this.fileName,
     required this.sourceName,
     required this.available,
+    this.isOffline = false,
+    this.sourceKind,
     this.editionLabel,
     this.sourceError,
     this.episodeTitle,
@@ -142,6 +144,8 @@ class LibraryVersion {
   final String fileName;
   final String sourceName;
   final bool available;
+  final bool isOffline;
+  final String? sourceKind;
   final String? editionLabel;
   final String? sourceError;
   final String? episodeTitle;
@@ -153,6 +157,8 @@ class LibraryVersion {
     String? fileName,
     String? sourceName,
     bool? available,
+    bool? isOffline,
+    String? sourceKind,
     String? editionLabel,
     String? sourceError,
     String? episodeTitle,
@@ -164,6 +170,8 @@ class LibraryVersion {
       fileName: fileName ?? this.fileName,
       sourceName: sourceName ?? this.sourceName,
       available: available ?? this.available,
+      isOffline: isOffline ?? this.isOffline,
+      sourceKind: sourceKind ?? this.sourceKind,
       editionLabel: editionLabel ?? this.editionLabel,
       sourceError: sourceError ?? this.sourceError,
       episodeTitle: episodeTitle ?? this.episodeTitle,
@@ -181,6 +189,8 @@ class LibraryVersion {
           fileName == other.fileName &&
           sourceName == other.sourceName &&
           available == other.available &&
+          isOffline == other.isOffline &&
+          sourceKind == other.sourceKind &&
           editionLabel == other.editionLabel &&
           sourceError == other.sourceError &&
           episodeTitle == other.episodeTitle &&
@@ -193,6 +203,8 @@ class LibraryVersion {
     fileName,
     sourceName,
     available,
+    isOffline,
+    sourceKind,
     editionLabel,
     sourceError,
     episodeTitle,

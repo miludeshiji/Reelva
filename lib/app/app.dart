@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reelva/app/router.dart';
 import 'package:reelva/app/theme/reelva_theme.dart';
+import 'package:reelva/features/downloads/offline_download_providers.dart';
 import 'package:reelva/features/sync/application/sync_providers.dart';
 import 'package:reelva/features/update/presentation/update_prompt_host.dart';
 
 class ReelvaApp extends ConsumerStatefulWidget {
-  const ReelvaApp({super.key});
+  const ReelvaApp({super.key, this.restoreOfflineDownloads = false});
+
+  final bool restoreOfflineDownloads;
 
   @override
   ConsumerState<ReelvaApp> createState() => _ReelvaAppState();
@@ -25,7 +30,7 @@ class _ReelvaAppState extends ConsumerState<ReelvaApp>
       if (!mounted) return;
       final lifecycle = binding.lifecycleState;
       if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
-        _syncForegroundProgress();
+        _resumeForegroundWork();
       }
     });
   }
@@ -33,18 +38,21 @@ class _ReelvaAppState extends ConsumerState<ReelvaApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _syncForegroundProgress();
+      _resumeForegroundWork();
     } else {
       _needsForegroundSync = true;
     }
   }
 
-  void _syncForegroundProgress() {
+  void _resumeForegroundWork() {
     if (!_needsForegroundSync) return;
     _needsForegroundSync = false;
     ref
         .read(syncControllerProvider.notifier)
         .requestProgressSync(ProgressSyncTrigger.foreground);
+    if (widget.restoreOfflineDownloads && supportsOfflineDownloads) {
+      unawaited(ref.read(offlineDownloadControllerProvider).restore());
+    }
   }
 
   @override

@@ -284,13 +284,32 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
         .toString();
   }
 
-  Future<Map<String, String>> _sidecarHeaders(MediaSourceConfig source) async {
+  Future<Map<String, String>> _authorizationHeaders(
+    MediaSourceConfig source,
+  ) async {
     final creds = await credentials.read(source.credentialRef);
     return {
       if (creds.username.isNotEmpty || creds.password.isNotEmpty)
         'Authorization':
             'Basic ${base64Encode(utf8.encode('${creds.username}:${creds.password}'))}',
     };
+  }
+
+  Future<RemotePlaybackTarget> resolveHttpTarget(
+    MediaSourceConfig source,
+    String entryId, {
+    CancelToken? cancelToken,
+  }) async {
+    final uri = _resolveUri(source, entryId);
+    _validateContainment(uri, _normalizeRootUri(source.rootLocator));
+    if (cancelToken?.isCancelled ?? false) {
+      throw const MediaSourceException('操作已取消', code: 'cancelled');
+    }
+    final headers = await _authorizationHeaders(source);
+    if (cancelToken?.isCancelled ?? false) {
+      throw const MediaSourceException('操作已取消', code: 'cancelled');
+    }
+    return RemotePlaybackTarget(uri: uri, headers: headers);
   }
 
   @override
@@ -303,7 +322,7 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
     _validateContainment(uri, _normalizeRootUri(source.rootLocator));
     final response = await http.request(
       uri,
-      headers: await _sidecarHeaders(source),
+      headers: await _authorizationHeaders(source),
       responseType: ResponseType.stream,
     );
     final body = response.data as ResponseBody;
@@ -332,7 +351,7 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
       uri,
       method: 'PUT',
       headers: {
-        ...await _sidecarHeaders(source),
+        ...await _authorizationHeaders(source),
         'Content-Type': name.toLowerCase().endsWith('.nfo')
             ? 'application/xml; charset=utf-8'
             : 'application/octet-stream',
@@ -364,28 +383,18 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
           return await playback.open(
             displayName: displayName,
             resolve: ({required bool refresh, CancelToken? cancelToken}) async {
-              if (cancelToken?.isCancelled == true) {
-                throw const PlaybackResourceException(
-                  '操作已取消',
-                  code: 'cancelled',
+              try {
+                return await resolveHttpTarget(
+                  source,
+                  entryId,
+                  cancelToken: cancelToken,
+                );
+              } on MediaSourceException catch (error) {
+                throw PlaybackResourceException(
+                  error.message,
+                  code: error.code,
                 );
               }
-              final creds = await credentials.read(source.credentialRef);
-              if (cancelToken?.isCancelled == true) {
-                throw const PlaybackResourceException(
-                  '操作已取消',
-                  code: 'cancelled',
-                );
-              }
-
-              final headers = <String, String>{};
-              if (creds.username.isNotEmpty || creds.password.isNotEmpty) {
-                final auth = base64Encode(
-                  utf8.encode('${creds.username}:${creds.password}'),
-                );
-                headers['Authorization'] = 'Basic $auth';
-              }
-              return RemotePlaybackTarget(uri: targetUri, headers: headers);
             },
           );
         } on PlaybackResourceException {

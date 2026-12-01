@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme/reelva_theme.dart';
 import '../../../shared/widgets/glass_widgets.dart' show GlassPopupMenuItem;
+import '../application/playback_session.dart';
+import '../domain/playback_resource.dart';
 import '../domain/playback_snapshot.dart';
 import '../domain/player_engine.dart';
 import '../domain/player_settings.dart';
+import 'player_rule_controls.dart';
 import 'player_selection_panel.dart';
+import 'timeline_preview_slider.dart';
 
 /// 格式化时长为分:秒或时:分:秒。
 String formatDuration(Duration d) {
@@ -39,6 +43,9 @@ class PlayerControls extends StatefulWidget {
     this.onShowPlaylist,
     this.playlistAnchorKey,
     this.onShowDanmaku,
+    this.session,
+    this.resource,
+    this.previewEnabled = false,
   });
 
   final PlaybackSnapshot snapshot;
@@ -58,6 +65,9 @@ class PlayerControls extends StatefulWidget {
   final VoidCallback? onShowPlaylist;
   final GlobalKey? playlistAnchorKey;
   final VoidCallback? onShowDanmaku;
+  final PlaybackSession? session;
+  final PlaybackResource? resource;
+  final bool previewEnabled;
 
   @override
   State<PlayerControls> createState() => _PlayerControlsState();
@@ -66,6 +76,8 @@ class PlayerControls extends StatefulWidget {
 class _PlayerControlsState extends State<PlayerControls> {
   double _lastNonZeroVolume = 100.0;
   double? _dragPositionMs;
+  bool _draggingSeek = false;
+  bool _cancelledSeek = false;
   FocusNode? _focusBeforeVolumeMenu;
   final _playlistAnchorKey = GlobalKey();
 
@@ -83,6 +95,27 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (widget.snapshot.volume > 0) {
       _lastNonZeroVolume = widget.snapshot.volume;
     }
+    if (!identical(oldWidget.resource, widget.resource) ||
+        (oldWidget.previewEnabled && !widget.previewEnabled)) {
+      _cancelSeekDrag();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelSeekDrag();
+    super.dispose();
+  }
+
+  void _cancelSeekDrag() {
+    if (!_draggingSeek) return;
+    _draggingSeek = false;
+    _cancelledSeek = true;
+    _dragPositionMs = null;
+    final onInteractionChanged = widget.onInteractionChanged;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      onInteractionChanged?.call(false);
+    });
   }
 
   void _toggleMute(PlaybackSnapshot snapshot) {
@@ -237,19 +270,45 @@ class _PlayerControlsState extends State<PlayerControls> {
                 .toDouble()
           : null,
       onChangeStart: isSeekEnabled
-          ? (_) => widget.onInteractionChanged?.call(true)
+          ? (_) {
+              _draggingSeek = true;
+              _cancelledSeek = false;
+              widget.onInteractionChanged?.call(true);
+            }
           : null,
       onChanged: isSeekEnabled
-          ? (value) => setState(() => _dragPositionMs = value)
+          ? (value) {
+              if (!_cancelledSeek) setState(() => _dragPositionMs = value);
+            }
           : null,
       onChangeEnd: isSeekEnabled
           ? (value) {
+              if (_cancelledSeek) return;
+              _draggingSeek = false;
               setState(() => _dragPositionMs = null);
               seek(Duration(milliseconds: value.round()));
               widget.onInteractionChanged?.call(false);
             }
           : null,
     );
+    final resource = widget.resource;
+    final timeline =
+        resource != null &&
+            !kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.windows ||
+                defaultTargetPlatform == TargetPlatform.android)
+        ? TimelinePreviewSlider(
+            key: ObjectKey(resource),
+            resource: resource,
+            duration: snapshot.duration,
+            enabled: isSeekEnabled && widget.previewEnabled,
+            dragPosition: _dragPositionMs == null
+                ? null
+                : Duration(milliseconds: _dragPositionMs!.round()),
+            timeLabel: formatDuration,
+            slider: seekSlider,
+          )
+        : seekSlider;
     final timeDisplay = Text(
       '$displayPosText / $totalDurText',
       key: const Key('player_time_display_text'),
@@ -416,12 +475,12 @@ class _PlayerControlsState extends State<PlayerControls> {
                   ),
                 ),
               if (compact) ...[
-                SizedBox(height: 32, child: seekSlider),
+                SizedBox(height: 32, child: timeline),
                 timeDisplay,
               ] else
                 Row(
                   children: [
-                    Expanded(child: seekSlider),
+                    Expanded(child: timeline),
                     timeDisplay,
                     const SizedBox(width: 16),
                     bufferDisplay,
@@ -560,9 +619,59 @@ class _PlayerControlsState extends State<PlayerControls> {
     PlaybackSnapshot snapshot, {
     bool inBottomSheet = false,
   }) {
+    final rules = widget.session?.rules;
+    return rules == null
+        ? _buildSettingsContent(context, snapshot, inBottomSheet)
+        : ListenableBuilder(
+            listenable: rules,
+            builder: (context, _) =>
+                _buildSettingsContent(context, snapshot, inBottomSheet),
+          );
+  }
+
+  Widget _buildSettingsContent(
+    BuildContext context,
+    PlaybackSnapshot snapshot,
+    bool inBottomSheet,
+  ) {
     final theme = Theme.of(context);
     final engine = widget.engine;
+    final resource = widget.resource;
+    final session = widget.session;
     final adjustSubtitle = widget.onAdjustSubtitle;
+    final subtitleRules = resource != null && session != null
+        ? playerTrackRuleActions(
+            context,
+            session: session,
+            resource: resource,
+            audio: false,
+          )
+        : const <String, (String, Future<void> Function())>{};
+    final audioRules = resource != null && session != null
+        ? playerTrackRuleActions(
+            context,
+            session: session,
+            resource: resource,
+            audio: true,
+          )
+        : const <String, (String, Future<void> Function())>{};
+    final canOpenSkipRules =
+        resource != null && session?.rules?.supportsSeasonFor(resource) == true;
+    Future<void> openSkipRules() async {
+      if (inBottomSheet) Navigator.pop(context);
+      final onInteractionChanged = widget.onInteractionChanged;
+      onInteractionChanged?.call(true);
+      try {
+        await showPlayerSkipRules(
+          this.context,
+          session: session!,
+          resource: resource!,
+        );
+      } finally {
+        onInteractionChanged?.call(false);
+      }
+    }
+
     return Wrap(
       spacing: ReelvaDesign.space4,
       runSpacing: ReelvaDesign.space4,
@@ -585,10 +694,14 @@ class _PlayerControlsState extends State<PlayerControls> {
           selectedId: snapshot.subtitleTrackId,
           onSelected: engine.setSubtitleTrack,
           extraActions: {
+            ...subtitleRules,
             if (widget.onPickLocalSubtitle != null)
               '__local_subtitle': ('选择本地字幕', widget.onPickLocalSubtitle!),
             if (widget.onPickSourceSubtitle != null)
-              '__source_subtitle': ('选择媒体源字幕', widget.onPickSourceSubtitle!),
+              '__source_subtitle': (
+                resource?.isOffline == true ? '选择已下载字幕' : '选择媒体源字幕',
+                widget.onPickSourceSubtitle!,
+              ),
             if (adjustSubtitle != null)
               '__adjust_subtitle': (
                 '字幕校准',
@@ -612,7 +725,23 @@ class _PlayerControlsState extends State<PlayerControls> {
           tracks: snapshot.audioTracks,
           selectedId: snapshot.audioTrackId,
           onSelected: engine.setAudioTrack,
+          extraActions: audioRules,
         ),
+        if (canOpenSkipRules)
+          if (inBottomSheet)
+            TextButton.icon(
+              key: const Key('player_skip_rules_button'),
+              icon: const Icon(Icons.skip_next_rounded),
+              label: const Text('片头片尾规则'),
+              onPressed: openSkipRules,
+            )
+          else
+            IconButton(
+              key: const Key('player_skip_rules_button'),
+              tooltip: '片头片尾规则',
+              icon: const Icon(Icons.skip_next_rounded),
+              onPressed: openSkipRules,
+            ),
         PopupMenuButton<double>(
           key: const Key('player_rate_button'),
           tooltip: '播放倍速',

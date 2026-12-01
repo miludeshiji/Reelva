@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../sources/application/source_providers.dart';
 import '../../player/application/player_settings_provider.dart';
+import '../../player/application/playback_rules_provider.dart';
 import '../../metadata/application/metadata_providers.dart';
 import '../domain/application_sync.dart';
 import '../infrastructure/application_sync_store.dart';
@@ -15,6 +16,7 @@ import '../infrastructure/sync_repository.dart';
 import '../infrastructure/webdav_sync_transport.dart';
 import 'sync_service.dart';
 import 'application_sync_service.dart';
+import 'playback_rules_sync_service.dart';
 
 /// 同步仓库 Provider
 final syncRepositoryProvider = Provider<SyncRepository>((ref) {
@@ -76,15 +78,16 @@ final syncServiceProvider = Provider.family<SyncService, SyncConfiguration>((
 ) {
   final repository = ref.watch(syncRepositoryProvider);
   final transport = ref.watch(syncTransportProvider(config));
+  final documentTransport = WebDavSyncTransport(
+    http: ref.watch(remoteHttpClientProvider),
+    configuration: config,
+  );
   return SyncService(
     repository: repository,
     transport: transport,
     applicationSync: ApplicationSyncService(
       store: ref.watch(applicationSyncStoreProvider),
-      transport: WebDavSyncTransport(
-        http: ref.watch(remoteHttpClientProvider),
-        configuration: config,
-      ),
+      transport: documentTransport,
       scope: config.endpoint.toString(),
       password: config.encryptionPassword,
       onApplied: () async {
@@ -92,6 +95,11 @@ final syncServiceProvider = Provider.family<SyncService, SyncConfiguration>((
         ref.invalidate(tmdbCredentialConfiguredProvider);
         ref.invalidate(pendingSourceBindingsProvider);
       },
+    ),
+    playbackRulesSync: PlaybackRulesSyncService(
+      store: ref.watch(playbackRulesStoreProvider),
+      transport: documentTransport,
+      password: config.encryptionPassword,
     ),
   );
 });

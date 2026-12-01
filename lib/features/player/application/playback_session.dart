@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../domain/player_engine.dart';
 import '../domain/subtitle_adjustment.dart';
+import 'playback_rules_controller.dart';
 
 /// 播放会话模型（Flutter 视图与纯领域播放引擎的组合）
 ///
@@ -13,6 +14,7 @@ class PlaybackSession {
     required this.videoBuilder,
     this.maxVolume = 100,
     this.adjustSubtitle,
+    this.rules,
   });
 
   /// 领域播放引擎实例
@@ -24,4 +26,5 @@ class PlaybackSession {
   final double maxVolume;
 
   final AdjustSubtitle? adjustSubtitle;
+  final PlaybackRulesController? rules;
 }

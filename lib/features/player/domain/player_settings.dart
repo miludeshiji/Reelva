@@ -37,6 +37,7 @@ class PlayerSettings {
     this.defaultPlaybackRate = 1.0,
     this.holdPlaybackRate = 3.0,
     this.autoPlayNextEpisode = true,
+    this.autoEnterPictureInPicture = false,
     this.hardwareDecoding = true,
     this.highQualityRendering = false,
     this.deband = false,
@@ -74,6 +75,7 @@ class PlayerSettings {
   final double defaultPlaybackRate;
   final double holdPlaybackRate;
   final bool autoPlayNextEpisode;
+  final bool autoEnterPictureInPicture;
   final bool hardwareDecoding;
   final bool highQualityRendering;
   final bool deband;
@@ -98,6 +100,7 @@ class PlayerSettings {
     double? defaultPlaybackRate,
     double? holdPlaybackRate,
     bool? autoPlayNextEpisode,
+    bool? autoEnterPictureInPicture,
     bool? hardwareDecoding,
     bool? highQualityRendering,
     bool? deband,
@@ -121,6 +124,8 @@ class PlayerSettings {
     defaultPlaybackRate: defaultPlaybackRate ?? this.defaultPlaybackRate,
     holdPlaybackRate: holdPlaybackRate ?? this.holdPlaybackRate,
     autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+    autoEnterPictureInPicture:
+        autoEnterPictureInPicture ?? this.autoEnterPictureInPicture,
     hardwareDecoding: hardwareDecoding ?? this.hardwareDecoding,
     highQualityRendering: highQualityRendering ?? this.highQualityRendering,
     deband: deband ?? this.deband,
@@ -146,6 +151,7 @@ class PlayerSettings {
     'defaultPlaybackRate': defaultPlaybackRate,
     'holdPlaybackRate': holdPlaybackRate,
     'autoPlayNextEpisode': autoPlayNextEpisode,
+    'autoEnterPictureInPicture': autoEnterPictureInPicture,
     'hardwareDecoding': hardwareDecoding,
     'highQualityRendering': highQualityRendering,
     'deband': deband,
@@ -175,6 +181,7 @@ class PlayerSettings {
       defaultPlaybackRate: (json['defaultPlaybackRate'] as num?)?.toDouble(),
       holdPlaybackRate: (json['holdPlaybackRate'] as num?)?.toDouble(),
       autoPlayNextEpisode: json['autoPlayNextEpisode'] as bool?,
+      autoEnterPictureInPicture: json['autoEnterPictureInPicture'] as bool?,
       hardwareDecoding: json['hardwareDecoding'] as bool?,
       highQualityRendering: json['highQualityRendering'] as bool?,
       deband: json['deband'] as bool?,

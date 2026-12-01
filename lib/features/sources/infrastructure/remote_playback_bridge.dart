@@ -491,6 +491,7 @@ class RemotePlaybackBridge {
       return PlaybackResource(
         uri: loopbackUri,
         displayName: displayName,
+        supportsRanges: supportsRanges,
         release: releaseLease,
         errors: errorsController.stream,
       );
@@ -689,6 +690,7 @@ class RemotePlaybackBridge {
       return PlaybackResource(
         uri: loopbackUri,
         displayName: displayName,
+        supportsRanges: supportsRanges,
         release: releaseLease,
         errors: errorsController.stream,
       );

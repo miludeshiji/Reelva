@@ -7,6 +7,7 @@ import '../../core/logging/app_logger.dart';
 import '../../shared/widgets/empty_state_view.dart';
 import '../../shared/widgets/glass_widgets.dart';
 import '../../shared/widgets/poster_image.dart';
+import '../downloads/offline_download_providers.dart';
 import '../library/domain/library_work.dart';
 import '../progress/application/progress_providers.dart';
 import '../sources/application/source_providers.dart';
@@ -481,6 +482,13 @@ class _HomePageState extends ConsumerState<HomePage> {
             spacing: 4,
             runSpacing: 8,
             children: [
+              if (supportsOfflineDownloads)
+                GlassIconButton(
+                  tooltip: '下载管理',
+                  icon: Icons.download_for_offline_outlined,
+                  size: ReelvaDesign.pageHeaderButtonSize,
+                  onPressed: () => context.push<void>('/downloads'),
+                ),
               GlassIconButton(
                 key: const Key('home_open_player_fab'),
                 tooltip: '打开播放器',

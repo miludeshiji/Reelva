@@ -323,3 +323,58 @@ class SyncPending extends Table {
   @override
   Set<Column> get primaryKey => {recordKey};
 }
+
+enum OfflineDownloadState {
+  queued,
+  running,
+  pausing,
+  paused,
+  failed,
+  completed,
+  deleting,
+  deleteFailed,
+}
+
+@DataClassName('OfflineDownload')
+@TableIndex.sql(
+  'CREATE INDEX IF NOT EXISTS offline_downloads_by_file '
+  'ON offline_downloads (file_id, parent_id)',
+)
+class OfflineDownloads extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get parentId => integer().nullable().references(
+    OfflineDownloads,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
+
+  // 保留已下载副本的管理记录，即使用户后来从媒体库移除了源。
+  IntColumn get sourceId => integer()();
+  IntColumn get fileId => integer()();
+  TextColumn get locator => text()();
+  TextColumn get name => text()();
+  IntColumn get catalogSize => integer().nullable()();
+  IntColumn get catalogModifiedAt => integer().nullable()();
+  TextColumn get catalogEtag => text().nullable()();
+
+  TextColumn get state => textEnum<OfflineDownloadState>()();
+  IntColumn get downloadedBytes => integer().withDefault(const Constant(0))();
+  IntColumn get totalBytes => integer().nullable()();
+  TextColumn get contentIdentity => text().nullable()();
+  TextColumn get error => text().nullable()();
+}
+
+/// 用当前媒体库版本匹配本机副本。调用方使用 mf、me 两个表别名。
+const libraryOfflineCopySql = '''
+  EXISTS (SELECT 1 FROM offline_downloads od
+    WHERE od.file_id = mf.id AND od.parent_id IS NULL
+      AND od.source_id = me.source_id AND od.locator = me.external_entry_id
+      AND od.catalog_size IS me.size AND od.catalog_modified_at IS me.modified_at
+      AND od.catalog_etag IS me.etag AND od.state = 'completed')
+''';
+
+const libraryPlayableFileSql =
+    '''
+  (me.is_directory = 0 AND ((me.available = 1 AND ms.enabled = 1)
+    OR $libraryOfflineCopySql))
+''';

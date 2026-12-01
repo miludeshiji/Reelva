@@ -156,6 +156,7 @@ class _DanmakuLayerState extends ConsumerState<DanmakuLayer>
     for (final comment in _timeline.takeThrough(
       _sourceTime,
       _controller.settings,
+      blockedWords: _controller.blockedWords,
     )) {
       _canvas!.addDanmaku(
         canvas.DanmakuContentItem<void>(

@@ -8,6 +8,7 @@ import 'package:reelva/app/external_video_open.dart';
 import 'package:reelva/app/shell_page.dart';
 import 'package:reelva/core/logging/app_logger.dart';
 import 'package:reelva/features/home/home_page.dart';
+import 'package:reelva/features/downloads/downloads_page.dart';
 import 'package:reelva/features/library/library_page.dart';
 import 'package:reelva/features/library/presentation/work_details_page.dart';
 import 'package:reelva/features/player/domain/playback_resource.dart';
@@ -186,6 +187,11 @@ GoRouter _createRouter({
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/downloads',
+        pageBuilder: (context, state) =>
+            _buildMaterialPage(state, const DownloadsPage()),
       ),
       GoRoute(
         path: '/player',
