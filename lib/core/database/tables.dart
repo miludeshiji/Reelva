@@ -9,6 +9,7 @@ class MediaSources extends Table {
   TextColumn get kind => text()();
   TextColumn get name => text()();
   TextColumn get rootLocator => text()();
+  TextColumn get webdavAccountKey => text().withDefault(const Constant(''))();
   TextColumn get credentialRef => text().nullable()();
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
   TextColumn get extensions => text().withDefault(
@@ -23,7 +24,7 @@ class MediaSources extends Table {
 
   @override
   List<Set<Column>> get uniqueKeys => [
-    {kind, rootLocator},
+    {kind, rootLocator, webdavAccountKey},
   ];
 }
 

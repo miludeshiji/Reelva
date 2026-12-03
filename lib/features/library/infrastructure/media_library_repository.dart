@@ -12,6 +12,7 @@ import '../../metadata/domain/tmdb_models.dart';
 import '../../metadata/domain/work_metadata.dart';
 import '../../metadata/domain/metadata_file.dart';
 import '../../sources/domain/source_models.dart';
+import '../../sources/infrastructure/remote_credentials_store.dart';
 import '../domain/library_work.dart';
 
 class MediaLibraryRepository {
@@ -47,6 +48,8 @@ class MediaLibraryRepository {
     required String kind,
     required String rootLocator,
     required String name,
+    String webdavAccountKey = '',
+    int? existingSourceId,
     String? credentialRef,
     bool clearCredentialRef = false,
     List<String> extensions = defaultVideoExtensions,
@@ -55,7 +58,12 @@ class MediaLibraryRepository {
     return db.transaction(() async {
       final existing =
           await (db.select(db.mediaSources)..where(
-                (s) => s.kind.equals(kind) & s.rootLocator.equals(rootLocator),
+                (s) =>
+                    s.kind.equals(kind) &
+                    s.rootLocator.equals(rootLocator) &
+                    (existingSourceId == null
+                        ? s.webdavAccountKey.equals(webdavAccountKey)
+                        : s.id.equals(existingSourceId)),
               ))
               .getSingleOrNull();
 
@@ -69,6 +77,7 @@ class MediaLibraryRepository {
           MediaSourcesCompanion(
             name: Value(name),
             enabled: const Value(true),
+            webdavAccountKey: Value(webdavAccountKey),
             credentialRef: Value(nextCredRef),
             extensions: Value(jsonEncode(extensions)),
             excludedDirectories: Value(jsonEncode(excludedDirectories)),
@@ -87,6 +96,7 @@ class MediaLibraryRepository {
                 kind: kind,
                 name: name,
                 rootLocator: rootLocator,
+                webdavAccountKey: Value(webdavAccountKey),
                 credentialRef: Value(credentialRef),
                 extensions: Value(jsonEncode(extensions)),
                 excludedDirectories: Value(jsonEncode(excludedDirectories)),
@@ -102,20 +112,59 @@ class MediaLibraryRepository {
 
   Future<MediaSourceConfig?> findSourceByRoot(
     String kind,
-    String rootLocator,
-  ) async {
+    String rootLocator, {
+    String webdavAccountKey = '',
+  }) async {
     final row =
         await (db.select(db.mediaSources)..where(
-              (s) => s.kind.equals(kind) & s.rootLocator.equals(rootLocator),
+              (s) =>
+                  s.kind.equals(kind) &
+                  s.rootLocator.equals(rootLocator) &
+                  s.webdavAccountKey.equals(webdavAccountKey),
             ))
             .getSingleOrNull();
     if (row == null) return null;
     return _toSourceConfig(row);
   }
 
-  Future<void> updateSourceCredentials(int id, String? credentialRef) async {
+  Future<MediaSourceConfig?> findWebdavSource(
+    String rootLocator,
+    String accountKey,
+    RemoteCredentialsStore credentials,
+  ) async {
+    final source = await findSourceByRoot(
+      'webdav',
+      rootLocator,
+      webdavAccountKey: accountKey,
+    );
+    if (source != null || accountKey.isEmpty) return source;
+
+    final legacy = await findSourceByRoot('webdav', rootLocator);
+    if (legacy == null || !legacy.enabled) return null;
+    try {
+      final secret = await credentials.read(legacy.credentialRef);
+      return webdavAccountKeyFor(rootLocator, secret.username) == accountKey
+          ? legacy
+          : null;
+    } on MediaSourceException catch (error) {
+      if (error.code == 'credential_not_found' ||
+          error.code == 'credential_corrupt') {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> updateSourceCredentials(
+    int id,
+    String? credentialRef, {
+    String? webdavAccountKey,
+  }) async {
     await (db.update(db.mediaSources)..where((s) => s.id.equals(id))).write(
-      MediaSourcesCompanion(credentialRef: Value(credentialRef)),
+      MediaSourcesCompanion(
+        credentialRef: Value(credentialRef),
+        webdavAccountKey: Value.absentIfNull(webdavAccountKey),
+      ),
     );
   }
 

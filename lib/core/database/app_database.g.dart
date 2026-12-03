@@ -51,6 +51,18 @@ class $MediaSourcesTable extends MediaSources
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _webdavAccountKeyMeta = const VerificationMeta(
+    'webdavAccountKey',
+  );
+  @override
+  late final GeneratedColumn<String> webdavAccountKey = GeneratedColumn<String>(
+    'webdav_account_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _credentialRefMeta = const VerificationMeta(
     'credentialRef',
   );
@@ -145,6 +157,7 @@ class $MediaSourcesTable extends MediaSources
     kind,
     name,
     rootLocator,
+    webdavAccountKey,
     credentialRef,
     enabled,
     extensions,
@@ -194,6 +207,15 @@ class $MediaSourcesTable extends MediaSources
       );
     } else if (isInserting) {
       context.missing(_rootLocatorMeta);
+    }
+    if (data.containsKey('webdav_account_key')) {
+      context.handle(
+        _webdavAccountKeyMeta,
+        webdavAccountKey.isAcceptableOrUnknown(
+          data['webdav_account_key']!,
+          _webdavAccountKeyMeta,
+        ),
+      );
     }
     if (data.containsKey('credential_ref')) {
       context.handle(
@@ -259,7 +281,7 @@ class $MediaSourcesTable extends MediaSources
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
   List<Set<GeneratedColumn>> get uniqueKeys => [
-    {kind, rootLocator},
+    {kind, rootLocator, webdavAccountKey},
   ];
   @override
   MediaSourceEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
@@ -280,6 +302,10 @@ class $MediaSourcesTable extends MediaSources
       rootLocator: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}root_locator'],
+      )!,
+      webdavAccountKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}webdav_account_key'],
       )!,
       credentialRef: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -324,6 +350,7 @@ class MediaSourceEntry extends DataClass
   final String kind;
   final String name;
   final String rootLocator;
+  final String webdavAccountKey;
   final String? credentialRef;
   final bool enabled;
   final String extensions;
@@ -336,6 +363,7 @@ class MediaSourceEntry extends DataClass
     required this.kind,
     required this.name,
     required this.rootLocator,
+    required this.webdavAccountKey,
     this.credentialRef,
     required this.enabled,
     required this.extensions,
@@ -351,6 +379,7 @@ class MediaSourceEntry extends DataClass
     map['kind'] = Variable<String>(kind);
     map['name'] = Variable<String>(name);
     map['root_locator'] = Variable<String>(rootLocator);
+    map['webdav_account_key'] = Variable<String>(webdavAccountKey);
     if (!nullToAbsent || credentialRef != null) {
       map['credential_ref'] = Variable<String>(credentialRef);
     }
@@ -373,6 +402,7 @@ class MediaSourceEntry extends DataClass
       kind: Value(kind),
       name: Value(name),
       rootLocator: Value(rootLocator),
+      webdavAccountKey: Value(webdavAccountKey),
       credentialRef: credentialRef == null && nullToAbsent
           ? const Value.absent()
           : Value(credentialRef),
@@ -399,6 +429,7 @@ class MediaSourceEntry extends DataClass
       kind: serializer.fromJson<String>(json['kind']),
       name: serializer.fromJson<String>(json['name']),
       rootLocator: serializer.fromJson<String>(json['rootLocator']),
+      webdavAccountKey: serializer.fromJson<String>(json['webdavAccountKey']),
       credentialRef: serializer.fromJson<String?>(json['credentialRef']),
       enabled: serializer.fromJson<bool>(json['enabled']),
       extensions: serializer.fromJson<String>(json['extensions']),
@@ -418,6 +449,7 @@ class MediaSourceEntry extends DataClass
       'kind': serializer.toJson<String>(kind),
       'name': serializer.toJson<String>(name),
       'rootLocator': serializer.toJson<String>(rootLocator),
+      'webdavAccountKey': serializer.toJson<String>(webdavAccountKey),
       'credentialRef': serializer.toJson<String?>(credentialRef),
       'enabled': serializer.toJson<bool>(enabled),
       'extensions': serializer.toJson<String>(extensions),
@@ -433,6 +465,7 @@ class MediaSourceEntry extends DataClass
     String? kind,
     String? name,
     String? rootLocator,
+    String? webdavAccountKey,
     Value<String?> credentialRef = const Value.absent(),
     bool? enabled,
     String? extensions,
@@ -445,6 +478,7 @@ class MediaSourceEntry extends DataClass
     kind: kind ?? this.kind,
     name: name ?? this.name,
     rootLocator: rootLocator ?? this.rootLocator,
+    webdavAccountKey: webdavAccountKey ?? this.webdavAccountKey,
     credentialRef: credentialRef.present
         ? credentialRef.value
         : this.credentialRef,
@@ -463,6 +497,9 @@ class MediaSourceEntry extends DataClass
       rootLocator: data.rootLocator.present
           ? data.rootLocator.value
           : this.rootLocator,
+      webdavAccountKey: data.webdavAccountKey.present
+          ? data.webdavAccountKey.value
+          : this.webdavAccountKey,
       credentialRef: data.credentialRef.present
           ? data.credentialRef.value
           : this.credentialRef,
@@ -492,6 +529,7 @@ class MediaSourceEntry extends DataClass
           ..write('kind: $kind, ')
           ..write('name: $name, ')
           ..write('rootLocator: $rootLocator, ')
+          ..write('webdavAccountKey: $webdavAccountKey, ')
           ..write('credentialRef: $credentialRef, ')
           ..write('enabled: $enabled, ')
           ..write('extensions: $extensions, ')
@@ -509,6 +547,7 @@ class MediaSourceEntry extends DataClass
     kind,
     name,
     rootLocator,
+    webdavAccountKey,
     credentialRef,
     enabled,
     extensions,
@@ -525,6 +564,7 @@ class MediaSourceEntry extends DataClass
           other.kind == this.kind &&
           other.name == this.name &&
           other.rootLocator == this.rootLocator &&
+          other.webdavAccountKey == this.webdavAccountKey &&
           other.credentialRef == this.credentialRef &&
           other.enabled == this.enabled &&
           other.extensions == this.extensions &&
@@ -539,6 +579,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
   final Value<String> kind;
   final Value<String> name;
   final Value<String> rootLocator;
+  final Value<String> webdavAccountKey;
   final Value<String?> credentialRef;
   final Value<bool> enabled;
   final Value<String> extensions;
@@ -551,6 +592,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
     this.kind = const Value.absent(),
     this.name = const Value.absent(),
     this.rootLocator = const Value.absent(),
+    this.webdavAccountKey = const Value.absent(),
     this.credentialRef = const Value.absent(),
     this.enabled = const Value.absent(),
     this.extensions = const Value.absent(),
@@ -564,6 +606,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
     required String kind,
     required String name,
     required String rootLocator,
+    this.webdavAccountKey = const Value.absent(),
     this.credentialRef = const Value.absent(),
     this.enabled = const Value.absent(),
     this.extensions = const Value.absent(),
@@ -579,6 +622,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
     Expression<String>? kind,
     Expression<String>? name,
     Expression<String>? rootLocator,
+    Expression<String>? webdavAccountKey,
     Expression<String>? credentialRef,
     Expression<bool>? enabled,
     Expression<String>? extensions,
@@ -592,6 +636,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
       if (kind != null) 'kind': kind,
       if (name != null) 'name': name,
       if (rootLocator != null) 'root_locator': rootLocator,
+      if (webdavAccountKey != null) 'webdav_account_key': webdavAccountKey,
       if (credentialRef != null) 'credential_ref': credentialRef,
       if (enabled != null) 'enabled': enabled,
       if (extensions != null) 'extensions': extensions,
@@ -608,6 +653,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
     Value<String>? kind,
     Value<String>? name,
     Value<String>? rootLocator,
+    Value<String>? webdavAccountKey,
     Value<String?>? credentialRef,
     Value<bool>? enabled,
     Value<String>? extensions,
@@ -621,6 +667,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
       kind: kind ?? this.kind,
       name: name ?? this.name,
       rootLocator: rootLocator ?? this.rootLocator,
+      webdavAccountKey: webdavAccountKey ?? this.webdavAccountKey,
       credentialRef: credentialRef ?? this.credentialRef,
       enabled: enabled ?? this.enabled,
       extensions: extensions ?? this.extensions,
@@ -645,6 +692,9 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
     }
     if (rootLocator.present) {
       map['root_locator'] = Variable<String>(rootLocator.value);
+    }
+    if (webdavAccountKey.present) {
+      map['webdav_account_key'] = Variable<String>(webdavAccountKey.value);
     }
     if (credentialRef.present) {
       map['credential_ref'] = Variable<String>(credentialRef.value);
@@ -677,6 +727,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceEntry> {
           ..write('kind: $kind, ')
           ..write('name: $name, ')
           ..write('rootLocator: $rootLocator, ')
+          ..write('webdavAccountKey: $webdavAccountKey, ')
           ..write('credentialRef: $credentialRef, ')
           ..write('enabled: $enabled, ')
           ..write('extensions: $extensions, ')
@@ -8718,6 +8769,7 @@ typedef $$MediaSourcesTableCreateCompanionBuilder =
       required String kind,
       required String name,
       required String rootLocator,
+      Value<String> webdavAccountKey,
       Value<String?> credentialRef,
       Value<bool> enabled,
       Value<String> extensions,
@@ -8732,6 +8784,7 @@ typedef $$MediaSourcesTableUpdateCompanionBuilder =
       Value<String> kind,
       Value<String> name,
       Value<String> rootLocator,
+      Value<String> webdavAccountKey,
       Value<String?> credentialRef,
       Value<bool> enabled,
       Value<String> extensions,
@@ -8791,6 +8844,11 @@ class $$MediaSourcesTableFilterComposer
 
   ColumnFilters<String> get rootLocator => $composableBuilder(
     column: $table.rootLocator,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get webdavAccountKey => $composableBuilder(
+    column: $table.webdavAccountKey,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8884,6 +8942,11 @@ class $$MediaSourcesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get webdavAccountKey => $composableBuilder(
+    column: $table.webdavAccountKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get credentialRef => $composableBuilder(
     column: $table.credentialRef,
     builder: (column) => ColumnOrderings(column),
@@ -8940,6 +9003,11 @@ class $$MediaSourcesTableAnnotationComposer
 
   GeneratedColumn<String> get rootLocator => $composableBuilder(
     column: $table.rootLocator,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get webdavAccountKey => $composableBuilder(
+    column: $table.webdavAccountKey,
     builder: (column) => column,
   );
 
@@ -9034,6 +9102,7 @@ class $$MediaSourcesTableTableManager
                 Value<String> kind = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> rootLocator = const Value.absent(),
+                Value<String> webdavAccountKey = const Value.absent(),
                 Value<String?> credentialRef = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<String> extensions = const Value.absent(),
@@ -9046,6 +9115,7 @@ class $$MediaSourcesTableTableManager
                 kind: kind,
                 name: name,
                 rootLocator: rootLocator,
+                webdavAccountKey: webdavAccountKey,
                 credentialRef: credentialRef,
                 enabled: enabled,
                 extensions: extensions,
@@ -9060,6 +9130,7 @@ class $$MediaSourcesTableTableManager
                 required String kind,
                 required String name,
                 required String rootLocator,
+                Value<String> webdavAccountKey = const Value.absent(),
                 Value<String?> credentialRef = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
                 Value<String> extensions = const Value.absent(),
@@ -9072,6 +9143,7 @@ class $$MediaSourcesTableTableManager
                 kind: kind,
                 name: name,
                 rootLocator: rootLocator,
+                webdavAccountKey: webdavAccountKey,
                 credentialRef: credentialRef,
                 enabled: enabled,
                 extensions: extensions,

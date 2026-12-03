@@ -50,7 +50,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -136,6 +136,15 @@ class AppDatabase extends _$AppDatabase {
       if (from < 5) {
         await m.createTable(offlineDownloads);
         await m.createIndex(offlineDownloadsByFile);
+      }
+      if (from < 6) {
+        // 保留媒体源 ID 及其索引，旧 WebDAV 账号在读取凭据时识别。
+        await m.alterTable(
+          TableMigration(
+            mediaSources,
+            newColumns: [mediaSources.webdavAccountKey],
+          ),
+        );
       }
     },
     beforeOpen: (details) async {

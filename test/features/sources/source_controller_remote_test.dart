@@ -152,43 +152,54 @@ void main() {
       expect(saved.credentialRef, source.credentialRef);
     });
 
-    test('addRemoteSource 重复添加相同根目录更新凭据且不产生孤儿引用', () async {
+    test('WebDAV 同地址可添加不同账号，重复添加同一账号只更新该源', () async {
       final controller = container.read(sourceControllerProvider.notifier);
+      const rootUrl = 'https://dav.test.org/media/';
+      const initialCredentials = RemoteCredentials(
+        username: 'user1',
+        password: 'pass1',
+      );
+      const secondCredentials = RemoteCredentials(
+        username: 'user2',
+        password: 'pass2',
+      );
 
       final initial = await controller.addRemoteSource(
         kind: 'webdav',
-        rootUrl: 'https://dav.test.org/media/',
+        rootUrl: rootUrl,
         name: '初始源',
-        credentials: const RemoteCredentials(
-          username: 'user1',
-          password: 'pass1',
-        ),
+        credentials: initialCredentials,
       );
-      final initialRef = initial.credentialRef!;
+      final second = await controller.addRemoteSource(
+        kind: 'webdav',
+        rootUrl: rootUrl,
+        name: '第二个源',
+        credentials: secondCredentials,
+      );
+      expect(second.id, isNot(initial.id));
+      expect(second.credentialRef, isNot(initial.credentialRef));
+      expect(await credStore.read(initial.credentialRef), initialCredentials);
+      expect(await credStore.read(second.credentialRef), secondCredentials);
 
-      // 相同根目录再次添加，但提供新凭据与新名称
+      final updatedCredentials = initialCredentials.copyWith(
+        password: 'newPass1',
+      );
       final updated = await controller.addRemoteSource(
         kind: 'webdav',
-        rootUrl: 'https://dav.test.org/media/',
+        rootUrl: rootUrl,
         name: '更新后源',
-        credentials: const RemoteCredentials(
-          username: 'user2',
-          password: 'pass2',
-        ),
+        credentials: updatedCredentials,
       );
 
       expect(updated.id, initial.id);
-      expect(updated.name, '更新后源');
-      expect(updated.credentialRef, initialRef);
-
-      // 读取凭据确认已被覆盖更新
-      final creds = await credStore.read(updated.credentialRef);
-      expect(creds.username, 'user2');
-      expect(creds.password, 'pass2');
-
-      // 数据库中仅有一条源记录
+      expect(updated.credentialRef, initial.credentialRef);
+      expect(await credStore.read(updated.credentialRef), updatedCredentials);
+      expect(await credStore.read(second.credentialRef), secondCredentials);
       final allSources = await repo.watchSources().first;
-      expect(allSources.length, 1);
+      expect(
+        {for (final source in allSources) source.id: source.name},
+        {initial.id: '更新后源', second.id: '第二个源'},
+      );
     });
 
     test('updateCredentials 更新凭据并在切换至匿名时删除安全存储记录', () async {

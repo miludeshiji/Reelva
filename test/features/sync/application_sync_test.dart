@@ -637,6 +637,78 @@ void main() {
     expect(await b.db.select(b.db.mediaSources).get(), hasLength(1));
   });
 
+  test('恢复同地址的两个 WebDAV 账号，停用其中一个保留另一个', () async {
+    const root = 'https://media.example/library/';
+    const firstCredentials = RemoteCredentials(
+      username: 'user1',
+      password: 'pass1',
+    );
+    const secondCredentials = RemoteCredentials(
+      username: 'user2',
+      password: 'pass2',
+    );
+    await a.credentials.write('first-ref', firstCredentials);
+    await a.credentials.write('second-ref', secondCredentials);
+    // 旧库升级后仍保留原来的媒体源和凭据引用。
+    final first = await a.repository.upsertSource(
+      kind: 'webdav',
+      rootLocator: root,
+      name: '第一个库',
+      credentialRef: 'first-ref',
+    );
+    await a.repository.upsertSource(
+      kind: 'webdav',
+      rootLocator: root,
+      name: '第二个库',
+      webdavAccountKey: webdavAccountKeyFor(root, secondCredentials.username),
+      credentialRef: 'second-ref',
+    );
+
+    final snapshot = await a.store.capture(_scope);
+    await b.store.apply(
+      _scope,
+      ApplicationSyncDocument.fromJson(snapshot.toJson()),
+    );
+    final restored = await b.repository.watchSources().first;
+    expect(restored, hasLength(2));
+    final restoredFirst = restored.singleWhere(
+      (source) => source.name == '第一个库',
+    );
+    final restoredSecond = restored.singleWhere(
+      (source) => source.name == '第二个库',
+    );
+    expect(restoredFirst.rootLocator, root);
+    expect(restoredSecond.rootLocator, root);
+    expect(
+      await b.credentials.read(restoredFirst.credentialRef),
+      firstCredentials,
+    );
+    expect(
+      await b.credentials.read(restoredSecond.credentialRef),
+      secondCredentials,
+    );
+
+    a.time = DateTime.fromMillisecondsSinceEpoch(2000);
+    await a.repository.disableSource(first.id);
+    await a.repository.updateSourceCredentials(first.id, null);
+    await a.credentials.delete('first-ref');
+    final afterRemoval = await a.store.capture(_scope);
+    await b.store.apply(
+      _scope,
+      ApplicationSyncDocument.fromJson(afterRemoval.toJson()),
+    );
+
+    final remaining = await b.repository.watchSources().first;
+    expect(remaining.map((source) => source.id), [restoredSecond.id]);
+    expect(
+      await b.credentials.read(remaining.single.credentialRef),
+      secondCredentials,
+    );
+    final disabled = await b.repository.getSource(restoredFirst.id);
+    expect(disabled.enabled, isFalse);
+    expect(disabled.credentialRef, isNull);
+  });
+
   test('平台设置各自保留，快捷键跨平台同步', () async {
     await b.db.close();
     b = _Device(

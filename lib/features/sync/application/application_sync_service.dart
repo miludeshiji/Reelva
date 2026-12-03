@@ -43,6 +43,8 @@ class ApplicationSyncService {
           ),
         );
       }
+      // 先按旧键合并历史记录，保留旧快照中的停用操作，再按账号区分。
+      remote = remote.withWebdavAccountKeys().document;
       local = local.merge(remote);
       if (snapshot == null ||
           canonicalJson(local.toJson()) != canonicalJson(remote.toJson()) ||

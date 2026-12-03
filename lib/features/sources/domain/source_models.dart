@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'openlist_models.dart';
@@ -17,6 +20,10 @@ const List<String> defaultExcludedDirectories = [
   r'$RECYCLE.BIN',
   'System Volume Information',
 ];
+
+/// 用根目录和区分大小写的用户名识别账号，数据库只保存摘要。
+String webdavAccountKeyFor(String rootLocator, String username) =>
+    sha256.convert(utf8.encode(jsonEncode([rootLocator, username]))).toString();
 
 @immutable
 class MediaSourceConfig {

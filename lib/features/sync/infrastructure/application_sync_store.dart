@@ -65,18 +65,40 @@ class ApplicationSyncStore {
     if (cached != null) {
       final indexes = jsonDecode(cached.value) as Map<String, dynamic>;
       if (indexes['scope'] == scope) {
-        document = document.merge(
-          ApplicationSyncDocument.fromJson(
-            indexes['document'] as Map<String, dynamic>,
-          ),
+        final indexDocument = ApplicationSyncDocument.fromJson(
+          indexes['document'] as Map<String, dynamic>,
         );
+        document = ApplicationSyncDocument({
+          ...document.records,
+          ...indexDocument.records,
+        });
+      }
+    }
+    final observed = (json['observed'] as Map<String, dynamic>)
+        .cast<String, String>();
+    final upgraded = document.withWebdavAccountKeys();
+    for (final alias in upgraded.aliases.entries) {
+      final previous = observed.remove(alias.key);
+      if (previous == null || observed.containsKey(alias.value)) continue;
+      if (alias.key.startsWith('index:')) {
+        observed[alias.value] = previous;
+      } else {
+        final value = document.records[alias.key]!.value!;
+        if (previous == canonicalJson(value)) {
+          observed[alias.value] = canonicalJson({
+            ...value,
+            'webdavAccountKey': upgraded
+                .document
+                .records[alias.value]!
+                .value!['webdavAccountKey'],
+          });
+        }
       }
     }
     return _LocalState(
       scope,
-      document: document,
-      observed: (json['observed'] as Map<String, dynamic>)
-          .cast<String, String>(),
+      document: upgraded.document,
+      observed: observed,
       bindings: (json['bindings'] as Map<String, dynamic>)
           .cast<String, String>(),
     );
@@ -149,16 +171,7 @@ class ApplicationSyncStore {
       }.contains(row.kind)) {
         continue;
       }
-      final identity = _identity(row.kind, row.rootLocator);
-      final binding = state.bindings.entries
-          .where((entry) => entry.value == identity)
-          .firstOrNull;
-      final key =
-          binding?.key ??
-          ApplicationSyncDocument.sourceKey(row.kind, row.rootLocator, id);
-      final original = state.document.records[key]?.value;
       final remote = const {'webdav', 'smb', 'openlist'}.contains(row.kind);
-      if (!remote) state.bindings[key] = identity;
       RemoteCredentials? secret;
       if (remote && row.enabled) {
         if (row.kind == 'openlist' && openList != null) {
@@ -170,6 +183,23 @@ class ApplicationSyncStore {
           secret = await credentials.read(row.credentialRef);
         }
       }
+      final accountKey = row.kind == 'webdav' && secret != null
+          ? webdavAccountKeyFor(row.rootLocator, secret.username)
+          : row.webdavAccountKey;
+      final identity = _identity(row.kind, row.rootLocator);
+      final binding = state.bindings.entries
+          .where((entry) => entry.value == identity)
+          .firstOrNull;
+      final key =
+          binding?.key ??
+          ApplicationSyncDocument.sourceKey(
+            row.kind,
+            row.rootLocator,
+            id,
+            webdavAccountKey: accountKey,
+          );
+      final original = state.document.records[key]?.value;
+      if (!remote) state.bindings[key] = identity;
       values[key] = {
         'kind': original?['kind'] ?? row.kind,
         'rootLocator': original?['rootLocator'] ?? row.rootLocator,
@@ -178,12 +208,23 @@ class ApplicationSyncStore {
         'enabled': row.enabled,
         'extensions': jsonDecode(row.extensions),
         'excludedDirectories': jsonDecode(row.excludedDirectories),
+        if (accountKey.isNotEmpty) 'webdavAccountKey': accountKey,
         if (remote) 'credentials': secret?.toJson(),
       };
       if (row.enabled && !_activeScans().contains(row.id)) {
         final index = await LibraryIndexStore(repository.db)
             .capture(await repository.getSource(row.id));
         if (index != null) values['index:$key'] = index;
+      }
+    }
+    // 修改用户名后同步停用旧账号，避免其他设备恢复旧配置。
+    for (final entry in state.document.records.entries) {
+      final value = entry.value.value;
+      if (entry.key.startsWith('source:') &&
+          value?['kind'] == 'webdav' &&
+          state.observed.containsKey(entry.key) &&
+          !values.containsKey(entry.key)) {
+        values[entry.key] = {...value!, 'enabled': false, 'credentials': null};
       }
     }
     return values;
@@ -229,7 +270,9 @@ class ApplicationSyncStore {
     // 网络等待期间产生的本地修改先登记，再按同一套版本规则合并。
     await capture(scope);
     final state = await _read(scope);
-    final merged = state.document.merge(incoming);
+    final merged = state.document.merge(
+      incoming.withWebdavAccountKeys().document,
+    );
     final current = await _current(state);
     var applied = 0;
     final sourceEntries = merged.records.entries.where(
@@ -274,7 +317,13 @@ class ApplicationSyncStore {
           ),
         );
       } else if (key.startsWith('source:')) {
-        if (!await _applySource(state, key, value!)) continue;
+        final source = value!;
+        final applied = source['kind'] == 'webdav'
+            ? await repository.db.transaction(
+                () => _applySource(state, key, source),
+              )
+            : await _applySource(state, key, source);
+        if (!applied) continue;
       } else {
         // 其他平台的播放器偏好保留在同步文档中，不应用到当前平台。
         continue;
@@ -310,7 +359,14 @@ class ApplicationSyncStore {
     final value = state.document.records[key]?.value;
     if (value == null) return Future.value(null);
     final kind = value['kind'] as String;
-    if (const {'webdav', 'smb', 'openlist'}.contains(kind)) {
+    if (kind == 'webdav') {
+      return repository.findWebdavSource(
+        value['rootLocator'] as String,
+        value['webdavAccountKey'] as String? ?? '',
+        credentials,
+      );
+    }
+    if (const {'smb', 'openlist'}.contains(kind)) {
       return repository.findSourceByRoot(kind, value['rootLocator'] as String);
     }
     final binding = state.bindings[key];
@@ -337,13 +393,20 @@ class ApplicationSyncStore {
       kind = binding.substring(0, separator);
       root = binding.substring(separator + 1);
     }
-    final existing = await repository.findSourceByRoot(kind, root);
+    final accountKey = value['webdavAccountKey'] as String? ?? '';
+    final existing = kind == 'webdav'
+        ? await repository.findWebdavSource(root, accountKey, credentials)
+        : await repository.findSourceByRoot(kind, root);
     if (value['enabled'] == false) {
       if (existing != null) {
         if (kind != 'openlist' && existing.credentialRef != null) {
           await credentials.delete(existing.credentialRef!);
         }
-        await repository.updateSourceCredentials(existing.id, null);
+        await repository.updateSourceCredentials(
+          existing.id,
+          null,
+          webdavAccountKey: kind == 'webdav' ? accountKey : null,
+        );
         await repository.disableSource(existing.id);
       }
       if (kind == 'openlist') {
@@ -397,6 +460,8 @@ class ApplicationSyncStore {
         kind: kind,
         rootLocator: root,
         name: value['name'] as String,
+        webdavAccountKey: accountKey,
+        existingSourceId: existing?.id,
         credentialRef: reference,
         clearCredentialRef: reference == null,
         extensions: (value['extensions'] as List<dynamic>).cast<String>(),

@@ -109,9 +109,66 @@ class ApplicationSyncDocument {
     return ApplicationSyncDocument(merged);
   }
 
-  static String sourceKey(String kind, String root, String deviceId) =>
+  /// 旧快照以地址为键，可以从启用中的源凭据推导账号，并迁移对应索引。
+  ({ApplicationSyncDocument document, Map<String, String> aliases})
+  withWebdavAccountKeys() {
+    final aliases = <String, String>{};
+    final updated = {...records};
+
+    void moveRecord(String from, String to, ApplicationSyncRecord record) {
+      final existing = updated[to];
+      if (existing == null || record.version.compareTo(existing.version) > 0) {
+        updated[to] = record;
+      }
+      updated.remove(from);
+      aliases[from] = to;
+    }
+
+    for (final entry in records.entries) {
+      final value = entry.value.value;
+      if (!entry.key.startsWith('source:') ||
+          value == null ||
+          value['kind'] != 'webdav' ||
+          value['enabled'] != true ||
+          value.containsKey('webdavAccountKey')) {
+        continue;
+      }
+      final root = value['rootLocator'] as String;
+      final credentials = value['credentials'] as Map<String, dynamic>?;
+      final accountKey = webdavAccountKeyFor(
+        root,
+        credentials?['username'] as String? ?? '',
+      );
+      final key = sourceKey(
+        'webdav',
+        root,
+        value['originDeviceId'] as String,
+        webdavAccountKey: accountKey,
+      );
+      moveRecord(
+        entry.key,
+        key,
+        ApplicationSyncRecord(
+          version: entry.value.version,
+          value: {...value, 'webdavAccountKey': accountKey},
+        ),
+      );
+      final indexKey = 'index:${entry.key}';
+      final index = records[indexKey];
+      if (index != null) moveRecord(indexKey, 'index:$key', index);
+    }
+    return (document: ApplicationSyncDocument(updated), aliases: aliases);
+  }
+
+  static String sourceKey(
+    String kind,
+    String root,
+    String deviceId, {
+    String webdavAccountKey = '',
+  }) =>
       'source:${const {'webdav', 'smb', 'openlist'}.contains(kind) ? 'network' : deviceId}:'
-      '${base64Url.encode(utf8.encode('$kind:$root'))}';
+      '${base64Url.encode(utf8.encode('$kind:$root'))}'
+      '${webdavAccountKey.isEmpty ? '' : ':$webdavAccountKey'}';
 
   static void _validate(String key, Map<String, dynamic>? value) {
     if (key.startsWith('index:source:')) {
@@ -139,6 +196,7 @@ class ApplicationSyncDocument {
       final kind = value['kind'] as String;
       final root = value['rootLocator'] as String;
       final origin = value['originDeviceId'] as String;
+      final accountKey = value['webdavAccountKey'] as String? ?? '';
       if (!const {
             'local',
             'androidSaf',
@@ -147,7 +205,10 @@ class ApplicationSyncDocument {
             'openlist',
           }.contains(kind) ||
           !RegExp(r'^[0-9a-f]{32}$').hasMatch(origin) ||
-          sourceKey(kind, root, origin) != key ||
+          (value.containsKey('webdavAccountKey') &&
+              (kind != 'webdav' ||
+                  !RegExp(r'^[0-9a-f]{64}$').hasMatch(accountKey))) ||
+          sourceKey(kind, root, origin, webdavAccountKey: accountKey) != key ||
           value['name'] is! String ||
           value['enabled'] is! bool) {
         throw const FormatException();
@@ -157,11 +218,12 @@ class ApplicationSyncDocument {
       (value['extensions'] as List<dynamic>).cast<String>().toList();
       (value['excludedDirectories'] as List<dynamic>).cast<String>().toList();
       final credentials = value['credentials'];
+      RemoteCredentials? secret;
       if (credentials != null) {
         if (!const {'webdav', 'smb', 'openlist'}.contains(kind)) {
           throw const FormatException();
         }
-        final secret = RemoteCredentials.fromJson(
+        secret = RemoteCredentials.fromJson(
           credentials as Map<String, dynamic>,
         );
         if (kind == 'openlist' &&
@@ -170,6 +232,11 @@ class ApplicationSyncDocument {
           throw const FormatException();
         }
       } else if (kind == 'openlist' && value['enabled'] == true) {
+        throw const FormatException();
+      }
+      if (accountKey.isNotEmpty &&
+          value['enabled'] == true &&
+          accountKey != webdavAccountKeyFor(root, secret?.username ?? '')) {
         throw const FormatException();
       }
     } else {

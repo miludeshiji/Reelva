@@ -96,7 +96,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
   /// 添加或更新远程媒体源（WebDAV / SMB）
   ///
   /// - 校验并清洗根目录定位符（移除嵌入的凭据与 query 参数）；
-  /// - 重复添加相同类型的相同根目录时，更新凭据与配置，不产生孤儿凭据；
+  /// - WebDAV 按根目录和账号区分，重复添加同一账号时更新原配置；
   /// - 若当前媒体源正在扫描，先取消并等待其优雅退出，再更新凭据；
   /// - 添加或更新完成后触发初次扫描。
   Future<MediaSourceConfig> addRemoteSource({
@@ -118,8 +118,14 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
 
     final repo = ref.read(mediaLibraryRepositoryProvider);
     final credStore = ref.read(remoteCredentialsStoreProvider);
+    final accountKey = kind == 'webdav'
+        ? webdavAccountKeyFor(sanitizedRoot, credentials.username)
+        : '';
+    Future<MediaSourceConfig?> findExisting() => kind == 'webdav'
+        ? repo.findWebdavSource(sanitizedRoot, accountKey, credStore)
+        : repo.findSourceByRoot(kind, sanitizedRoot);
 
-    final existing = await repo.findSourceByRoot(kind, sanitizedRoot);
+    final existing = await findExisting();
     if (existing != null) {
       cancelScan(existing.id);
       final inFlight = _activeScans[existing.id];
@@ -128,58 +134,34 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
           await inFlight;
         } catch (_) {}
       }
+    }
 
-      String? credRef = existing.credentialRef;
-      if (!credentials.isAnonymous) {
-        credRef ??= RemoteCredentialsStore.generateReference(kind);
-        await credStore.write(credRef, credentials);
-      } else if (credRef != null) {
-        await credStore.delete(credRef);
-        credRef = null;
-      }
-
-      final updated = await repo.upsertSource(
+    final saved = await repo.db.transaction(() async {
+      final current = await findExisting();
+      final previousRef = current?.credentialRef;
+      final credRef = credentials.isAnonymous
+          ? null
+          : previousRef ?? RemoteCredentialsStore.generateReference(kind);
+      final source = await repo.upsertSource(
         kind: kind,
         rootLocator: sanitizedRoot,
         name: displayName,
+        webdavAccountKey: accountKey,
+        existingSourceId: current?.id,
         credentialRef: credRef,
         clearCredentialRef: credRef == null,
         extensions: extensions,
         excludedDirectories: excludedDirectories,
       );
-
-      unawaited(refreshSource(updated.id));
-      return updated;
-    } else {
-      String? credRef;
-      bool createdInStore = false;
-      if (!credentials.isAnonymous) {
-        credRef = RemoteCredentialsStore.generateReference(kind);
+      if (credRef != null) {
         await credStore.write(credRef, credentials);
-        createdInStore = true;
+      } else if (previousRef != null) {
+        await credStore.delete(previousRef);
       }
-
-      try {
-        final created = await repo.upsertSource(
-          kind: kind,
-          rootLocator: sanitizedRoot,
-          name: displayName,
-          credentialRef: credRef,
-          extensions: extensions,
-          excludedDirectories: excludedDirectories,
-        );
-
-        unawaited(refreshSource(created.id));
-        return created;
-      } catch (e) {
-        if (createdInStore && credRef != null) {
-          try {
-            await credStore.delete(credRef);
-          } catch (_) {}
-        }
-        rethrow;
-      }
-    }
+      return source;
+    });
+    unawaited(refreshSource(saved.id));
+    return saved;
   }
 
   Future<MediaSourceConfig> addOpenListSource({
@@ -257,22 +239,41 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
 
     final repo = ref.read(mediaLibraryRepositoryProvider);
     final credStore = ref.read(remoteCredentialsStoreProvider);
-    final source = await repo.getSource(id);
-
-    if (credentials.isAnonymous) {
-      if (source.credentialRef != null) {
-        await credStore.delete(source.credentialRef!);
-        await repo.updateSourceCredentials(id, null);
+    await repo.db.transaction(() async {
+      final source = await repo.getSource(id);
+      String? accountKey;
+      if (source.kind == 'webdav') {
+        accountKey = webdavAccountKeyFor(
+          source.rootLocator,
+          credentials.username,
+        );
+        final existing = await repo.findWebdavSource(
+          source.rootLocator,
+          accountKey,
+          credStore,
+        );
+        if (existing != null && existing.id != id) {
+          throw const MediaSourceException('此地址下已有该 WebDAV 账号的媒体源');
+        }
       }
-    } else {
-      final credRef =
-          source.credentialRef ??
-          RemoteCredentialsStore.generateReference(source.kind);
-      await credStore.write(credRef, credentials);
-      if (source.credentialRef != credRef) {
-        await repo.updateSourceCredentials(id, credRef);
+      final previousRef = source.credentialRef;
+      final credRef = credentials.isAnonymous
+          ? null
+          : previousRef ??
+                RemoteCredentialsStore.generateReference(source.kind);
+      if (previousRef != credRef || accountKey != null) {
+        await repo.updateSourceCredentials(
+          id,
+          credRef,
+          webdavAccountKey: accountKey,
+        );
       }
-    }
+      if (credRef != null) {
+        await credStore.write(credRef, credentials);
+      } else if (previousRef != null) {
+        await credStore.delete(previousRef);
+      }
+    });
   }
 
   /// 触发指定媒体源的增量刷新/重新扫描
@@ -360,12 +361,14 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
       }
       await repo.updateSourceCredentials(id, null);
     } else {
-      // 安全存储删除失败时不声明源已移除。
-      if (source.credentialRef != null) {
-        await credStore.delete(source.credentialRef!);
-        await repo.updateSourceCredentials(id, null);
-      }
-      await repo.disableSource(id);
+      await repo.db.transaction(() async {
+        final current = await repo.getSource(id);
+        await repo.disableSource(id);
+        if (current.credentialRef case final credentialRef?) {
+          await repo.updateSourceCredentials(id, null);
+          await credStore.delete(credentialRef);
+        }
+      });
     }
     _safeSetState(
       (s) => {
