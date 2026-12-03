@@ -8,5 +8,12 @@ final recentWorksProvider = StreamProvider.autoDispose<List<LibraryWork>>((
   ref,
 ) {
   final repo = ref.watch(mediaLibraryRepositoryProvider);
-  return repo.watchRecentWorks(limit: 20);
+  var firstResult = true;
+  return repo.watchRecentWorks(limit: 20).map((works) {
+    if (firstResult) {
+      firstResult = false;
+      repo.schedulePendingRecognition();
+    }
+    return works;
+  });
 });

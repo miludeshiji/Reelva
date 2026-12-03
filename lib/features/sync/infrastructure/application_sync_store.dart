@@ -332,6 +332,7 @@ class ApplicationSyncStore {
       applied++;
     }
     state.document = merged;
+    var restoredIndex = false;
     for (final entry in merged.records.entries.where(
       (e) => e.key.startsWith('index:'),
     )) {
@@ -348,10 +349,12 @@ class ApplicationSyncStore {
       }
       await LibraryIndexStore(repository.db)
           .restore(source, entry.value.value!);
+      restoredIndex = true;
       state.observed[entry.key] = signature;
       applied++;
     }
     await _save(state);
+    if (restoredIndex) repository.schedulePendingRecognition();
     return applied;
   }
 
@@ -549,6 +552,7 @@ class ApplicationSyncStore {
       );
     }
     await _save(state);
+    if (index != null) repository.schedulePendingRecognition();
   }
 }
 

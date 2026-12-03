@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import '../../../core/logging/app_logger.dart';
 import '../../metadata/domain/directory_context_resolver.dart';
 import '../../metadata/domain/matching_file.dart';
 import '../../metadata/domain/match_decision.dart';
@@ -19,6 +21,9 @@ class MediaLibraryRepository {
   MediaLibraryRepository(this.db);
 
   final AppDatabase db;
+  static const _recognitionBatchSize = 32;
+  Future<void>? _pendingRecognition;
+  bool _recognitionRequested = false;
 
   Stream<List<MediaSourceConfig>> watchSources() {
     final query = db.select(db.mediaSources)
@@ -1226,32 +1231,72 @@ class MediaLibraryRepository {
   // M3 扩展：自动识别、作品分页列表、多版本与元数据管理
   // =========================================================================
 
+  /// 在后续事件中启动分批识别，并记录后台失败。
+  void schedulePendingRecognition() {
+    unawaited(
+      Future<void>(() async {
+        try {
+          await recognizePendingFiles();
+        } catch (error, stack) {
+          AppLogger.instance.error(
+            '后台识别影视库文件失败',
+            module: '影视库',
+            error: error,
+            stackTrace: stack,
+          );
+        }
+      }),
+    );
+  }
+
   /// 扫描或导入后保守识别待处理的媒体文件。
   ///
   /// 保留用户已锁定或非本地来源的既有匹配；对于高置信度的电影自动归并版本，
   /// 对于高置信度的剧集建立季集层级；对于多集、未知集号或结构模糊的文件显式保留待审查状态。
-  Future<void> recognizePendingFiles() async {
-    await db.transaction(() async {
-      final pendingFiles = await (db.select(db.mediaFiles).join([
-        innerJoin(
-          db.mediaEntries,
-          db.mediaEntries.id.equalsExp(db.mediaFiles.entryId),
-        ),
-        innerJoin(
-          db.mediaAssignments,
-          db.mediaAssignments.fileId.equalsExp(db.mediaFiles.id),
-        ),
-        leftOuterJoin(
-          db.works,
-          db.works.id.equalsExp(db.mediaAssignments.workId),
-        ),
-        innerJoin(
-          db.mediaSources,
-          db.mediaSources.id.equalsExp(db.mediaEntries.sourceId),
-        ),
-      ])..where(db.mediaFiles.parseState.equals('pending'))).get();
+  Future<void> recognizePendingFiles() {
+    _recognitionRequested = true;
+    return _pendingRecognition ??= _drainPendingRecognition();
+  }
 
-      if (pendingFiles.isEmpty) return;
+  Future<void> _drainPendingRecognition() async {
+    try {
+      while (true) {
+        _recognitionRequested = false;
+        final processed = await _recognizePendingBatch();
+        if (processed < _recognitionBatchSize && !_recognitionRequested) return;
+        // 释放当前事务，让等待的读取和写入可以在下一批之前执行。
+        await Future<void>.delayed(Duration.zero);
+      }
+    } finally {
+      _pendingRecognition = null;
+    }
+  }
+
+  Future<int> _recognizePendingBatch() {
+    return db.transaction(() async {
+      final pendingQuery =
+          db.select(db.mediaFiles).join([
+              innerJoin(
+                db.mediaEntries,
+                db.mediaEntries.id.equalsExp(db.mediaFiles.entryId),
+              ),
+              innerJoin(
+                db.mediaAssignments,
+                db.mediaAssignments.fileId.equalsExp(db.mediaFiles.id),
+              ),
+              leftOuterJoin(
+                db.works,
+                db.works.id.equalsExp(db.mediaAssignments.workId),
+              ),
+              innerJoin(
+                db.mediaSources,
+                db.mediaSources.id.equalsExp(db.mediaEntries.sourceId),
+              ),
+            ])
+            ..where(db.mediaFiles.parseState.equals('pending'))
+            ..orderBy([OrderingTerm.asc(db.mediaFiles.id)])
+            ..limit(_recognitionBatchSize);
+      final pendingFiles = await pendingQuery.get();
 
       for (final row in pendingFiles) {
         final file = row.readTable(db.mediaFiles);
@@ -1530,6 +1575,7 @@ class MediaLibraryRepository {
 
         continue;
       }
+      return pendingFiles.length;
     });
   }
 
@@ -1702,30 +1748,28 @@ class MediaLibraryRepository {
 
   /// 监视最近添加的媒体作品列表，DB 层级分页。
   ///
-  /// 按 created_at DESC, id DESC 排序，首次发射前触发识别。
-  Stream<List<LibraryWork>> watchRecentWorks({int limit = 20}) async* {
-    await recognizePendingFiles();
-    yield* _watchRecentWorksInternal(limit);
-  }
-
-  Stream<List<LibraryWork>> _watchRecentWorksInternal(int limit) {
+  /// 按创建时间和 ID 倒序返回已有识别结果，补识别提交后自动更新。
+  Stream<List<LibraryWork>> watchRecentWorks({int limit = 20}) {
     const queryStr =
         '''
-      $_workBaseSelectSql
-      WHERE EXISTS (
-        SELECT 1 FROM media_assignments ma
+      WITH work_media AS (
+        SELECT
+          COALESCE(ma.work_id, s.series_id) AS work_id,
+          COUNT(DISTINCT ma.file_id) AS version_count,
+          MAX(CASE WHEN $libraryPlayableFileSql THEN 1 ELSE 0 END) AS is_available
+        FROM media_assignments ma
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0 AND (
-          ma.work_id = w.id OR
-          ma.episode_id IN (
-            SELECT e2.id FROM episodes e2
-            JOIN seasons s2 ON s2.id = e2.season_id
-            WHERE s2.series_id = w.id
-          )
-        )
+        LEFT JOIN episodes e ON e.id = ma.episode_id
+        LEFT JOIN seasons s ON s.id = e.season_id
+        WHERE me.is_directory = 0 AND (ms.enabled = 1 OR $libraryOfflineCopySql)
+          AND mf.parse_state != 'pending'
+        GROUP BY COALESCE(ma.work_id, s.series_id)
       )
+      SELECT w.*, wm.version_count, wm.is_available
+      FROM work_media wm
+      JOIN works w ON w.id = wm.work_id
       ORDER BY w.created_at DESC, w.id DESC
       LIMIT ?
     ''';
@@ -1750,12 +1794,7 @@ class MediaLibraryRepository {
   }
 
   /// 监视指定作品的详情与版本列表。
-  Stream<WorkDetails?> watchWorkDetails(int workId) async* {
-    await recognizePendingFiles();
-    yield* _watchWorkDetailsInternal(workId);
-  }
-
-  Stream<WorkDetails?> _watchWorkDetailsInternal(int workId) {
+  Stream<WorkDetails?> watchWorkDetails(int workId) {
     const workQueryStr =
         '''
       $_workBaseSelectSql
@@ -1853,7 +1892,7 @@ class MediaLibraryRepository {
   /// 一次性获取指定作品的详情。
   Future<WorkDetails?> getWorkDetails(int workId) async {
     await recognizePendingFiles();
-    return _watchWorkDetailsInternal(workId).first;
+    return watchWorkDetails(workId).first;
   }
 
   /// 播放时沿用已有文件关联读取作品与季集，不触发全库识别。
@@ -1864,7 +1903,7 @@ class MediaLibraryRepository {
     if (assignment == null) return null;
     final work = await _assignedWork(assignment);
     if (work == null) return null;
-    return _watchWorkDetailsInternal(work.id).first;
+    return watchWorkDetails(work.id).first;
   }
 
   /// 获取未匹配的本地作品（无元数据锁且源为 local）。

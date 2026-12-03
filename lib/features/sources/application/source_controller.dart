@@ -1074,6 +1074,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
           '扫描取消：sourceId=$id，目录=$visitedCount，视频=$videoCount，耗时=${watch.elapsedMilliseconds}ms',
           module: '扫描',
         );
+        if (videoCount > 0) repo.schedulePendingRecognition();
       }
     }
   }
