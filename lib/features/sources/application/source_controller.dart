@@ -11,6 +11,9 @@ import '../../downloads/offline_download_providers.dart';
 import '../../library/domain/library_work.dart';
 import '../../player/domain/playback_playlist_entry.dart';
 import '../../player/domain/playback_resource.dart';
+import '../../player/domain/strm_file.dart';
+import '../../player/infrastructure/strm_playback.dart';
+import '../domain/media_sidecar_adapter.dart';
 import '../domain/source_models.dart';
 import '../domain/openlist_models.dart';
 import '../infrastructure/openlist_service.dart';
@@ -436,6 +439,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     if (item == null || item.parentId != null) {
       throw const MediaSourceException('未找到离线视频副本');
     }
+    if (isStrmFile(item.name)) {
+      throw const MediaSourceException('STRM 文件仅支持在线播放，请从影视库打开');
+    }
     return _resolvePlayback(item.fileId, selectedDownload: item);
   }
 
@@ -475,14 +481,28 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             code: 'adapter_not_found',
           );
         }
-        resource = (await adapter.resolvePlayback(source, video.externalId))
-            .copyWith(
-              discoverSubtitles: () => discoverSourceSubtitles(
-                source: source,
-                adapter: adapter,
-                videoId: video.externalId,
-              ),
-            );
+        if (isStrmFile(video.fileName)) {
+          if (adapter is! MediaSidecarAdapter) {
+            throw const MediaSourceException('该媒体源无法读取 STRM 文件');
+          }
+          resource = withStrmPlayback(
+            PlaybackResource(
+              uri: Uri(scheme: 'reelva-strm', path: '$fileId'),
+              displayName: video.fileName,
+            ),
+            readBytes: (maxBytes) =>
+                adapter.readBytes(source, video.externalId, maxBytes: maxBytes),
+          );
+        } else {
+          resource = (await adapter.resolvePlayback(source, video.externalId))
+              .copyWith(
+                discoverSubtitles: () => discoverSourceSubtitles(
+                  source: source,
+                  adapter: adapter,
+                  videoId: video.externalId,
+                ),
+              );
+        }
       }
       final fileName = local == null && video.fileName.isNotEmpty
           ? video.fileName
@@ -626,9 +646,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
       return;
     }
 
-    final validExtensions = source.extensions
-        .map((e) => e.toLowerCase().replaceFirst('.', ''))
-        .toSet();
+    final validExtensions = source.indexedExtensions;
     final excludedDirs = source.excludedDirectories
         .map((e) => e.toLowerCase())
         .toSet();

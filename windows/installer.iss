@@ -65,6 +65,7 @@ Root: HKA; Subkey: "{#MyAppOpenWithKey}\SupportedTypes"; ValueType: string; Valu
 Root: HKA; Subkey: "{#MyAppOpenWithKey}\SupportedTypes"; ValueType: string; ValueName: ".mpeg"
 Root: HKA; Subkey: "{#MyAppOpenWithKey}\SupportedTypes"; ValueType: string; ValueName: ".3gp"
 Root: HKA; Subkey: "{#MyAppOpenWithKey}\SupportedTypes"; ValueType: string; ValueName: ".rmvb"
+Root: HKA; Subkey: "{#MyAppOpenWithKey}\SupportedTypes"; ValueType: string; ValueName: ".strm"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

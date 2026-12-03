@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'playback_playlist_entry.dart';
+import 'strm_file.dart';
 
 /// 表示一个可供播放的媒体资源
 ///
@@ -29,6 +30,8 @@ class PlaybackResource {
 
   /// 字幕匹配使用的原始文件名，不随界面标题变化。
   final String fileName;
+  bool get isStrm => isStrmFile(fileName);
+
   final Map<String, String> httpHeaders;
   final int? libraryFileId;
   final int? sourceId;

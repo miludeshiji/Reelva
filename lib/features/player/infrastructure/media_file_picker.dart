@@ -3,8 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/playback_resource.dart';
+import '../domain/strm_file.dart';
 import '../domain/subtitle_files.dart';
 import 'android_media_documents.dart';
+import 'strm_playback.dart';
 
 /// 媒体选择操作失败异常
 class MediaPickerException implements Exception {
@@ -55,6 +57,7 @@ class MediaFilePicker {
     'mpeg',
     '3gp',
     'rmvb',
+    strmExtension,
   ];
   static const _videoTypeGroups = [
     XTypeGroup(label: 'video', extensions: videoExtensions),
@@ -69,7 +72,7 @@ class MediaFilePicker {
     final basename = segments.isNotEmpty && segments.last.isNotEmpty
         ? segments.last
         : (fallbackName.isNotEmpty ? fallbackName : '视频');
-    return PlaybackResource(uri: uri, displayName: basename);
+    return withStrmPlayback(PlaybackResource(uri: uri, displayName: basename));
   }
 
   /// 打开平台对应的媒体文件选择对话框
@@ -151,7 +154,10 @@ class MediaFilePicker {
 
   Future<PlaybackResource?> _pickAndroid() async {
     try {
-      return await androidDocuments.pick();
+      final resource = await androidDocuments.pick();
+      return resource == null
+          ? null
+          : withStrmPlayback(resource, documents: androidDocuments);
     } on MediaDocumentException catch (e) {
       throw MediaPickerException(e.message, code: e.code);
     } catch (_) {

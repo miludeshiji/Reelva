@@ -17,10 +17,15 @@ class BrowsedMediaFile {
 
 /// 复用各协议的目录枚举，保留 SAF 等不透明目录标识。
 class SourceBrowser {
-  SourceBrowser({required this.source, required this.adapter});
+  SourceBrowser({
+    required this.source,
+    required this.adapter,
+    Set<String>? extensions,
+  }) : _extensions = extensions ?? source.indexedExtensions;
 
   final MediaSourceConfig source;
   final MediaSourceAdapter adapter;
+  final Set<String> _extensions;
   final Map<String, Future<List<MediaEntry>>> _directories = {};
   final Map<String, List<MediaEntry>> _completedDirectories = {};
 
@@ -64,9 +69,6 @@ class SourceBrowser {
 
   Future<List<MediaEntry>> _readDirectory(String id) async {
     try {
-      final extensions = source.extensions
-          .map((extension) => extension.replaceFirst('.', '').toLowerCase())
-          .toSet();
       final excluded = source.excludedDirectories
           .map((directory) => directory.toLowerCase())
           .toSet();
@@ -75,7 +77,7 @@ class SourceBrowser {
         if (entry.isDirectory) {
           return !excluded.contains(entry.name.toLowerCase());
         }
-        return extensions.contains(
+        return _extensions.contains(
           p.extension(entry.name).replaceFirst('.', '').toLowerCase(),
         );
       }).toList();

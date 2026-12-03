@@ -12,6 +12,7 @@ import '../../downloads/download_dialog.dart';
 import '../../downloads/offline_download_providers.dart';
 import '../../metadata/application/metadata_providers.dart';
 import '../../metadata/presentation/nfo_status_card.dart';
+import '../../player/domain/strm_file.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/domain/source_models.dart';
 import '../domain/library_work.dart';
@@ -137,7 +138,8 @@ class _WorkDetailsPageState extends ConsumerState<WorkDetailsPage> {
 
   Widget? _downloadAction(LibraryVersion version) {
     if (!supportsOfflineDownloads ||
-        !offlineSourceKinds.contains(version.sourceKind)) {
+        !offlineSourceKinds.contains(version.sourceKind) ||
+        isStrmFile(version.fileName)) {
       return null;
     }
     return IconButton(

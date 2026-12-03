@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelva/features/player/domain/playback_resource.dart';
 import 'package:reelva/features/player/infrastructure/media_file_picker.dart';
+import 'package:reelva/features/player/infrastructure/strm_playback.dart';
 
 class ExternalVideoOpen {
   const ExternalVideoOpen(this.arguments);
@@ -53,7 +54,7 @@ class ExternalVideoOpen {
     if (event case {'uri': final String uriString, 'name': final String name}) {
       final uri = Uri.tryParse(uriString);
       if (uri != null && (uri.isScheme('content') || uri.isScheme('file'))) {
-        return PlaybackResource(uri: uri, displayName: name);
+        return withStrmPlayback(PlaybackResource(uri: uri, displayName: name));
       }
     }
     return null;

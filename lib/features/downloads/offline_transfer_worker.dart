@@ -12,6 +12,7 @@ import '../../core/database/app_database.dart';
 import '../../core/database/tables.dart';
 import '../../core/logging/app_logger.dart';
 import '../library/infrastructure/media_library_repository.dart';
+import '../player/domain/strm_file.dart';
 import '../sources/domain/media_source_adapter.dart';
 import '../sources/domain/source_models.dart';
 import '../sources/infrastructure/openlist_source_adapter.dart';
@@ -134,6 +135,10 @@ class OfflineTransferWorker {
 
   Future<void> _transfer(OfflineDownload job, CancelToken token) async {
     var item = job;
+    final parent = job.parentId == null ? job : await store.get(job.parentId!);
+    if (parent != null && isStrmFile(parent.name)) {
+      throw const MediaSourceException('STRM 文件仅支持在线播放');
+    }
     final partial = await store.file(item, partial: true);
     final finalFile = await store.file(item);
     _ensureRunning(token);
@@ -148,9 +153,6 @@ class OfflineTransferWorker {
       }
       await finalFile.delete();
     }
-    final parent = item.parentId == null
-        ? item
-        : await store.get(item.parentId!);
     final entry = await store.libraryEntry(item.fileId);
     if (parent == null ||
         entry == null ||

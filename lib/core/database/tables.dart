@@ -369,6 +369,7 @@ class OfflineDownloads extends Table {
 const libraryOfflineCopySql = '''
   EXISTS (SELECT 1 FROM offline_downloads od
     WHERE od.file_id = mf.id AND od.parent_id IS NULL
+      AND lower(me.name) NOT LIKE '%.strm'
       AND od.source_id = me.source_id AND od.locator = me.external_entry_id
       AND od.catalog_size IS me.size AND od.catalog_modified_at IS me.modified_at
       AND od.catalog_etag IS me.etag AND od.state = 'completed')

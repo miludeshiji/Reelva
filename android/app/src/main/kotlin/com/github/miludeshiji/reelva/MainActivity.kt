@@ -16,6 +16,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -32,6 +33,10 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "reelva/media_documents"
         private const val REQUEST_CODE_PICK_VIDEO = 1001
         private const val REQUEST_CODE_PICK_DIRECTORY = 1002
+        private const val REQUEST_CODE_PICK_ATTACHMENT = 1006
+        private val videoDocumentTypes = arrayOf(
+            "video/*", "text/plain", "application/octet-stream", "application/x-strm"
+        )
     }
 
     private var channel: MethodChannel? = null
@@ -211,22 +216,17 @@ class MainActivity : FlutterActivity() {
         val request = ++externalVideoRequest
         val generation = lifecycleGeneration
         ioExecutor.execute {
-            val mimeType = try {
-                intent.resolveType(contentResolver)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to resolve MIME type for external video")
-                null
-            }
-            if (mimeType?.startsWith("video/", ignoreCase = true) != true) return@execute
-            val documentName = if (scheme == "content") queryDocumentDisplayName(uri) else null
-            val displayName = documentName
-                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                ?: "视频"
-            val video = mapOf("uri" to uri.toString(), "name" to displayName)
+            val displayName = mediaDisplayName(uri)
+            val supported = isVideoDocument(intent, displayName)
 
             mainHandler.post {
                 if (lifecycleGeneration != generation || request != externalVideoRequest ||
                     isDestroyed || isFinishing) return@post
+                if (!supported) {
+                    Toast.makeText(this, "请选择视频或 STRM 文件", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val video = mapOf("uri" to uri.toString(), "name" to displayName)
                 val events = externalVideoEvents
                 if (events == null) pendingExternalVideo = video else events.success(video)
             }
@@ -243,9 +243,8 @@ class MainActivity : FlutterActivity() {
 
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "pickVideo" -> handlePickDocument(result, "video/*")
-            "pickSubtitle" -> handlePickDocument(result, "*/*")
-            "pickDanmaku" -> handlePickDocument(result, "*/*")
+            "pickVideo" -> handlePickDocument(result, video = true)
+            "pickSubtitle", "pickDanmaku" -> handlePickDocument(result, video = false)
             "readDocument" -> handleReadDocument(call, result)
             "openRead" -> handleOpenRead(call, result)
             "openPreviewRead" -> handleOpenRead(call, result, requireSeekable = true)
@@ -261,7 +260,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun handlePickDocument(result: MethodChannel.Result, mimeType: String) {
+    private fun handlePickDocument(result: MethodChannel.Result, video: Boolean) {
         if (pendingPickerResult != null || pendingDirectoryPickerResult != null) {
             result.error("ALREADY_ACTIVE", "A media picker is already active", null)
             return
@@ -269,14 +268,16 @@ class MainActivity : FlutterActivity() {
 
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = mimeType
+            type = "*/*"
+            if (video) putExtra(Intent.EXTRA_MIME_TYPES, videoDocumentTypes)
             flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
         }
 
         pendingPickerResult = result
         try {
             playerPipBridge?.suspendAutoEnter()
-            startActivityForResult(intent, REQUEST_CODE_PICK_VIDEO)
+            val requestCode = if (video) REQUEST_CODE_PICK_VIDEO else REQUEST_CODE_PICK_ATTACHMENT
+            startActivityForResult(intent, requestCode)
         } catch (e: SecurityException) {
             pendingPickerResult = null
             Log.w(TAG, "SecurityException launching document picker")
@@ -344,7 +345,7 @@ class MainActivity : FlutterActivity() {
             return
         }
 
-        if (requestCode != REQUEST_CODE_PICK_VIDEO) {
+        if (requestCode != REQUEST_CODE_PICK_VIDEO && requestCode != REQUEST_CODE_PICK_ATTACHMENT) {
             return
         }
 
@@ -365,11 +366,16 @@ class MainActivity : FlutterActivity() {
 
         val requestGeneration = lifecycleGeneration
         ioExecutor.execute {
-            val displayName = queryDocumentDisplayName(uri) ?: "视频"
+            val displayName = mediaDisplayName(uri)
+            val supported = requestCode != REQUEST_CODE_PICK_VIDEO || isVideoDocument(data, displayName)
 
             mainHandler.post {
                 if (lifecycleGeneration != requestGeneration || isDestroyed || isFinishing) {
                     callback.error("ACTIVITY_DESTROYED", "Activity was destroyed before selection finished", null)
+                    return@post
+                }
+                if (!supported) {
+                    callback.error("UNSUPPORTED_VIDEO", "Expected a video or STRM file", null)
                     return@post
                 }
                 callback.success(
@@ -379,6 +385,23 @@ class MainActivity : FlutterActivity() {
                     )
                 )
             }
+        }
+    }
+
+    private fun mediaDisplayName(uri: Uri): String {
+        val documentName = if (uri.scheme == "content") queryDocumentDisplayName(uri) else null
+        return documentName
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "视频"
+    }
+
+    private fun isVideoDocument(intent: Intent, displayName: String): Boolean {
+        if (displayName.endsWith(".strm", ignoreCase = true)) return true
+        return try {
+            intent.resolveType(contentResolver)?.startsWith("video/", ignoreCase = true) == true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to resolve media document MIME type")
+            false
         }
     }
 

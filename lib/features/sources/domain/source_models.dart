@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../player/domain/strm_file.dart';
 import 'openlist_models.dart';
 
 const List<String> defaultVideoExtensions = [
@@ -52,6 +53,13 @@ class MediaSourceConfig {
   final int scanRevision;
   final DateTime? lastScanAt;
   final String? errorMessage;
+
+  Set<String> get indexedExtensions => {
+    ...extensions.map(
+      (extension) => extension.replaceFirst('.', '').toLowerCase(),
+    ),
+    strmExtension,
+  };
 
   MediaSourceConfig copyWith({
     int? id,

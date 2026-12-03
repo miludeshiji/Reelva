@@ -36,7 +36,11 @@ final danmakuControllerProvider = Provider.autoDispose<DanmakuController>((
       if (video == null) return null;
       final source = await repository.getSource(video.sourceId);
       final adapter = ref.read(sourceAdaptersProvider)[source.kind];
-      if (!source.enabled || adapter is! MediaSidecarAdapter) return null;
+      if (!source.enabled ||
+          adapter is! MediaSidecarAdapter ||
+          resource.isStrm && source.kind != 'local') {
+        return null;
+      }
       return localFiles.loadFromSource(
         adapter: adapter,
         source: source,

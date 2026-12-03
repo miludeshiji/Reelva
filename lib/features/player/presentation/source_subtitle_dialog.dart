@@ -32,8 +32,9 @@ class _SourceSubtitleDialogState extends ConsumerState<SourceSubtitleDialog> {
     }
     setState(() {
       _browser = SourceBrowser(
-        source: source.copyWith(extensions: subtitleExtensions),
+        source: source,
         adapter: adapter,
+        extensions: subtitleExtensions.toSet(),
       );
       _path.add((id: source.rootLocator, name: source.name));
       _entries = _browser!.listDirectory(source.rootLocator);

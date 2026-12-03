@@ -758,16 +758,22 @@ class MediaKitPlayerEngine implements PlayerEngine {
           // 等待视频控制器就绪后应用，避免平台初始化覆盖用户偏好。
           await nativePlayer.setProperty('aid', 'auto');
           await nativePlayer.setProperty('sid', 'auto');
+          await nativePlayer.setProperty(
+            'access-references',
+            resource.isStrm ? 'no' : 'yes',
+          );
           for (final entry in mpvPlayerProperties(_settings).entries) {
-            await nativePlayer.setProperty(
-              entry.key,
-              entry.key == 'sub-auto' &&
-                      (resource.isOffline ||
-                          resource.discoverSubtitles != null &&
-                              !resource.uri.isScheme('file'))
-                  ? 'no'
-                  : entry.value,
-            );
+            final value = switch (entry.key) {
+              'sub-auto'
+                  when resource.isStrm ||
+                      resource.isOffline ||
+                      resource.discoverSubtitles != null &&
+                          !resource.uri.isScheme('file') =>
+                'no',
+              'audio-file-auto' when resource.isStrm => 'no',
+              _ => entry.value,
+            };
+            await nativePlayer.setProperty(entry.key, value);
           }
         }
         // 先以 play: false 打开，等待底层就绪后再次确认 epoch
@@ -1454,6 +1460,9 @@ class MediaKitPlayerEngine implements PlayerEngine {
     }
 
     final raw = error.toString().toLowerCase();
+    if (raw.contains('http error 429') || raw.contains('too many requests')) {
+      return '媒体服务器请求过多，请稍后重试';
+    }
     if (raw.contains('404') || raw.contains('not found')) {
       return '媒体资源不存在或已失效 (404)';
     }

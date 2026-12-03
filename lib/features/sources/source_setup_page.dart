@@ -487,6 +487,7 @@ class _SourceSetupPageState extends ConsumerState<SourceSetupPage> {
         decoration: const InputDecoration(
           labelText: '视频扩展名（逗号分隔）',
           hintText: 'mkv, mp4, avi, mov, m4v, ts, webm',
+          helperText: 'STRM 链接会随视频一起收录',
         ),
       ),
       TextFormField(

@@ -119,7 +119,7 @@ class DanmakuQuery {
       season: parsed.seasonNumber,
       episode: parsed.episodeNumber,
       movie: parsed.type == 'movie',
-      localPath: resource.uri.scheme == 'file'
+      localPath: !resource.isStrm && resource.uri.scheme == 'file'
           ? resource.uri.toFilePath()
           : null,
       ambiguous: parsed.isAmbiguous || parsed.isMultiEpisode || parsed.isExtra,

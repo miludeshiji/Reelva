@@ -117,7 +117,7 @@ class _TimelinePreviewSliderState extends State<TimelinePreviewSlider> {
     _bucket = bucket;
     _debounce?.cancel();
     _pending = false;
-    if (bucket == null) return;
+    if (bucket == null || widget.resource.isStrm) return;
     final cached = _cache.remove(bucket);
     if (cached != null) {
       _cache[bucket] = cached;

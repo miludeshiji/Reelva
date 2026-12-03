@@ -374,6 +374,7 @@ class _CloudSourceSetupPageState extends ConsumerState<CloudSourceSetupPage> {
                                     enabled: !disabled,
                                     decoration: const InputDecoration(
                                       labelText: '视频扩展名（逗号分隔）',
+                                      helperText: 'STRM 链接会随视频一起收录',
                                     ),
                                   ),
                                   const SizedBox(height: ReelvaDesign.space16),

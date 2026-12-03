@@ -125,6 +125,7 @@ class NfoService {
         return null;
       }
     }
+    final mediaExtensions = source.indexedExtensions;
     final indexed = await repository.metadataFiles(
       sourceId: source.id,
       matchedOnly: false,
@@ -132,7 +133,7 @@ class NfoService {
           .where(
             (entry) =>
                 !entry.isDirectory &&
-                source.extensions.contains(
+                mediaExtensions.contains(
                   p.extension(entry.name).replaceFirst('.', '').toLowerCase(),
                 ),
           )
@@ -395,11 +396,12 @@ class NfoService {
           );
         } else {
           final entries = await listing(directory);
+          final mediaExtensions = source.indexedExtensions;
           final videoCount = entries
               .where(
                 (e) =>
                     !e.isDirectory &&
-                    source.extensions.contains(
+                    mediaExtensions.contains(
                       p.extension(e.name).replaceFirst('.', '').toLowerCase(),
                     ),
               )

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/database/app_database.dart';
 import '../../core/database/tables.dart';
 import '../player/domain/playback_resource.dart';
+import '../player/domain/strm_file.dart';
 import '../sources/domain/source_models.dart';
 
 class OfflineDownloadStore {
@@ -118,6 +119,9 @@ class OfflineDownloadStore {
     MediaEntryData video,
     List<MediaEntry> subtitles,
   ) {
+    if (isStrmFile(video.name)) {
+      throw const MediaSourceException('STRM 文件仅支持在线播放');
+    }
     return db.transaction(() async {
       final table = db.offlineDownloads;
       // 事务先写入，避免和 Android 后台连接的传输进度争用旧读快照。
@@ -193,6 +197,7 @@ class OfflineDownloadStore {
   )..where((row) => row.parentId.equals(id))).get();
 
   Future<PlaybackResource?> resource(OfflineDownload item) async {
+    if (isStrmFile(item.name)) return null;
     final path = await _publishedFile(item);
     if (path == null) return null;
     return PlaybackResource(

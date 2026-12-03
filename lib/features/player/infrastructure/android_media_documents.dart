@@ -110,6 +110,8 @@ class AndroidMediaDocuments {
       case 'INVALID_SCHEME':
       case 'INVALID_ARGUMENT':
         return MediaDocumentException('不支持的媒体资源格式', code: e.code);
+      case 'UNSUPPORTED_VIDEO':
+        return MediaDocumentException('请选择视频或 STRM 文件', code: e.code);
       case 'IO_ERROR':
         return MediaDocumentException('读取媒体资源发生错误', code: e.code);
       case 'FILE_TOO_LARGE':

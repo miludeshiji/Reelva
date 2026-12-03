@@ -203,7 +203,7 @@ class MediaFilenameParser {
   const MediaFilenameParser._();
 
   static final RegExp _extRegex = RegExp(
-    r'\.(mkv|mp4|avi|mov|m4v|ts|webm|flv|wmv|iso)$',
+    r'\.(mkv|mp4|avi|mov|m4v|ts|webm|flv|wmv|iso|strm)$',
     caseSensitive: false,
   );
 
