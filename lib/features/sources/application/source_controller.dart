@@ -27,13 +27,22 @@ import 'source_subtitles.dart';
 import '../../metadata/application/nfo_providers.dart';
 import '../../metadata/application/nfo_service.dart';
 
+typedef _CloudDirectoryRead = ({
+  List<MediaEntry> entries,
+  (Object, StackTrace)? failure,
+});
+
 /// 媒体源应用层控制器
 ///
 /// 管理源的增删改、重新授权、增量扫描、取消扫描与播放资源解析。
 /// 状态为每个媒体源对应的实时扫描进度 `Map<int, ScanProgress>`。
 class SourceController extends Notifier<Map<int, ScanProgress>> {
+  static const _maxCloudDirectoryReads = 4;
+
   final Map<int, Future<void>> _activeScans = {};
   final Map<int, bool> _cancellations = {};
+  final _cloudReadWaiters = Queue<({int sourceId, Completer<bool> granted})>();
+  int _activeCloudDirectoryReads = 0;
   bool _disposed = false;
 
   @override
@@ -42,6 +51,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
       _disposed = true;
       for (final id in _cancellations.keys) {
         _cancellations[id] = true;
+        _cancelWaitingCloudReads(id);
       }
     });
     return const <int, ScanProgress>{};
@@ -328,6 +338,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
   /// 仅中断目录遍历与批次写入，不会撤销操作系统已授予的目录访问权限。
   void cancelScan(int id) {
     _cancellations[id] = true;
+    _cancelWaitingCloudReads(id);
     final cloud = ref.read(sourceAdaptersProvider)['openlist'];
     if (cloud is OpenListSourceAdapter) {
       unawaited(
@@ -604,14 +615,57 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     }
   }
 
+  void _cancelWaitingCloudReads(int sourceId) {
+    _cloudReadWaiters.removeWhere((waiter) {
+      if (waiter.sourceId != sourceId) return false;
+      waiter.granted.complete(false);
+      return true;
+    });
+  }
+
+  Future<_CloudDirectoryRead?> _queueCloudDirectoryRead(
+    MediaSourceConfig source,
+    MediaSourceAdapter adapter,
+    String directory,
+    bool Function() stopped,
+  ) async {
+    if (_activeCloudDirectoryReads < _maxCloudDirectoryReads) {
+      _activeCloudDirectoryReads++;
+    } else {
+      final granted = Completer<bool>();
+      _cloudReadWaiters.add((sourceId: source.id, granted: granted));
+      if (!await granted.future) return null;
+    }
+
+    try {
+      if (stopped()) return null;
+      final entries = await _readCloudDirectory(
+        source,
+        adapter,
+        directory,
+        stopped,
+      );
+      return stopped() ? null : (entries: entries, failure: null);
+    } catch (error, stackTrace) {
+      return (entries: const <MediaEntry>[], failure: (error, stackTrace));
+    } finally {
+      if (_cloudReadWaiters.isEmpty) {
+        _activeCloudDirectoryReads--;
+      } else {
+        _cloudReadWaiters.removeFirst().granted.complete(true);
+      }
+    }
+  }
+
   Future<List<MediaEntry>> _readCloudDirectory(
     MediaSourceConfig source,
     MediaSourceAdapter adapter,
     String directory,
+    bool Function() stopped,
   ) async {
     Future<List<MediaEntry>> read() => adapter
         .listEntries(source, directory)
-        .takeWhile((_) => _cancellations[source.id] != true)
+        .takeWhile((_) => !stopped())
         .toList();
 
     try {
@@ -636,9 +690,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         SocketException() || HttpException() => true,
         _ => false,
       };
-      if (!retryable || _cancellations[source.id] == true) rethrow;
+      if (!retryable || stopped()) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 600));
-      if (_cancellations[source.id] == true) return const [];
+      if (stopped()) return const [];
       return read();
     }
   }
@@ -715,6 +769,15 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     final nfoService = ref.read(nfoServiceProvider);
     final queue = Queue<String>();
     queue.add(source.rootLocator);
+    final cloudReads = Queue<Future<_CloudDirectoryRead?>>();
+    var stopCloudReads = false;
+    bool cloudReadsStopped() => stopCloudReads || _cancellations[id] == true;
+    Future<void> drainCloudReads() async {
+      stopCloudReads = true;
+      _cancelWaitingCloudReads(id);
+      await Future.wait(cloudReads);
+    }
+
     final directoryPaths = <String, List<String>>{source.rootLocator: []};
     final visitedDirIds = <String>{source.rootLocator};
     int visitedCount = 0;
@@ -731,6 +794,22 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
           break;
         }
 
+        if (source.isCloudSource) {
+          // 只预读队首的几个目录，返回列表仍按目录逐个提交。
+          for (final directory
+              in queue
+                  .skip(cloudReads.length)
+                  .take(_maxCloudDirectoryReads - cloudReads.length)) {
+            cloudReads.add(
+              _queueCloudDirectoryRead(
+                source,
+                adapter,
+                directory,
+                cloudReadsStopped,
+              ),
+            );
+          }
+        }
         final currentDirId = queue.removeFirst();
         visitedCount++;
         _safeSetState(
@@ -744,16 +823,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         final childDirectories = <String>[];
         final Stream<MediaEntry> stream;
         if (source.isCloudSource) {
-          try {
-            final entries = await _readCloudDirectory(
-              source,
-              adapter,
-              currentDirId,
-            );
-            if (_cancellations[id] == true) break;
-            stream = Stream.fromIterable(entries);
-          } catch (error) {
-            if (_cancellations[id] == true) break;
+          final read = await cloudReads.removeFirst();
+          if (read == null || _cancellations[id] == true) break;
+          if (read.failure case (final error, final stackTrace)) {
             final code = error is MediaSourceException
                 ? error.code ?? 'directory_read_failed'
                 : 'directory_read_failed';
@@ -767,7 +839,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
                   'credential_not_found',
                   'credential_corrupt',
                 }.contains(code)) {
-              rethrow;
+              Error.throwWithStackTrace(error, stackTrace);
             }
             failedDirectories++;
             AppLogger.instance.warning(
@@ -776,6 +848,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             );
             continue;
           }
+          stream = Stream.fromIterable(read.entries);
         } else {
           stream = adapter.listEntries(source, currentDirId);
         }
@@ -891,6 +964,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
       }
 
       if (_cancellations[id] == true) {
+        await drainCloudReads();
         _safeSetState(
           (s) => {
             ...s,
@@ -957,6 +1031,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         },
       );
     } catch (e, st) {
+      await drainCloudReads();
       if (_cancellations[id] == true) {
         _safeSetState(
           (s) => {
