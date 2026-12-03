@@ -1,8 +1,6 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:reelva/app/desktop_preferences.dart';
 import 'package:reelva/shared/widgets/glass_widgets.dart';
 
 const _destinations = [
@@ -11,8 +9,6 @@ const _destinations = [
   (id: 'sources', label: '媒体源', icon: Icons.folder_outlined),
   (id: 'settings', label: '设置', icon: Icons.light_mode_outlined),
 ];
-
-const _sidebarTransitionDuration = Duration(milliseconds: 220);
 
 class GlassBottomNavigationBar extends StatelessWidget {
   const GlassBottomNavigationBar({
@@ -65,91 +61,84 @@ class GlassBottomNavigationBar extends StatelessWidget {
   }
 }
 
-class GlassSidebar extends ConsumerWidget {
+class GlassSidebar extends StatelessWidget {
   const GlassSidebar({
     super.key,
+    required this.isCollapsed,
     required this.selectedIndex,
     required this.onDestinationSelected,
+    required this.onToggle,
   });
 
+  static const collapsedWidth = 112.0;
+  static const expandedWidth = 248.0;
+  static const transitionDuration = Duration(milliseconds: 220);
+
+  final bool isCollapsed;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
+  final VoidCallback onToggle;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isCollapsed = ref.watch(sidebarCollapsedProvider);
-    return AnimatedContainer(
+  Widget build(BuildContext context) {
+    return Padding(
       key: const ValueKey('glass_sidebar'),
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : _sidebarTransitionDuration,
-      curve: Curves.easeInOutCubic,
-      width: isCollapsed ? 112 : 248,
-      child: Padding(
-        padding: const EdgeInsets.all(ReelvaDesign.space16),
-        child: _GlassSurface(
-          borderRadius: BorderRadius.circular(ReelvaDesign.radius),
-          child: SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(ReelvaDesign.space16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('sidebar_toggle'),
-                        tooltip: isCollapsed ? '展开侧栏' : '收起侧栏',
-                        icon: Icon(
-                          isCollapsed
-                              ? Icons.menu_rounded
-                              : Icons.menu_open_rounded,
-                          color: ReelvaDesign.ink,
-                        ),
-                        onPressed: ref
-                            .read(sidebarCollapsedProvider.notifier)
-                            .toggle,
+      padding: const EdgeInsets.all(ReelvaDesign.space16),
+      child: _GlassSurface(
+        borderRadius: BorderRadius.circular(ReelvaDesign.radius),
+        blur: false,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(ReelvaDesign.space16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      key: const ValueKey('sidebar_toggle'),
+                      tooltip: isCollapsed ? '展开侧栏' : '收起侧栏',
+                      icon: Icon(
+                        isCollapsed
+                            ? Icons.menu_rounded
+                            : Icons.menu_open_rounded,
+                        color: ReelvaDesign.ink,
                       ),
-                      Expanded(
-                        child: _SidebarLabel(
-                          visible: !isCollapsed,
-                          child: const Padding(
-                            padding: EdgeInsets.only(
-                              left: ReelvaDesign.space12,
-                            ),
-                            child: Text(
-                              'Reelva',
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.clip,
-                              style: TextStyle(
-                                color: ReelvaDesign.ink,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                              ),
+                      onPressed: onToggle,
+                    ),
+                    Expanded(
+                      child: _SidebarLabel(
+                        visible: !isCollapsed,
+                        child: const Padding(
+                          padding: EdgeInsets.only(left: ReelvaDesign.space12),
+                          child: Text(
+                            'Reelva',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.clip,
+                            style: TextStyle(
+                              color: ReelvaDesign.ink,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: ReelvaDesign.space32),
-                  for (
-                    var index = 0;
-                    index < _destinations.length;
-                    index++
-                  ) ...[
-                    if (index > 0) const SizedBox(height: ReelvaDesign.space8),
-                    _NavigationButton(
-                      index: index,
-                      selected: index == selectedIndex,
-                      isSidebar: true,
-                      iconOnly: isCollapsed,
-                      onTap: () => onDestinationSelected(index),
                     ),
                   ],
+                ),
+                const SizedBox(height: ReelvaDesign.space32),
+                for (var index = 0; index < _destinations.length; index++) ...[
+                  if (index > 0) const SizedBox(height: ReelvaDesign.space8),
+                  _NavigationButton(
+                    index: index,
+                    selected: index == selectedIndex,
+                    isSidebar: true,
+                    iconOnly: isCollapsed,
+                    onTap: () => onDestinationSelected(index),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
@@ -170,7 +159,7 @@ class _SidebarLabel extends StatelessWidget {
       child: AnimatedSwitcher(
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
-            : _sidebarTransitionDuration,
+            : GlassSidebar.transitionDuration,
         switchInCurve: Curves.easeInOutCubic,
         switchOutCurve: Curves.easeInOutCubic,
         layoutBuilder: (currentChild, previousChildren) => Stack(
@@ -184,13 +173,26 @@ class _SidebarLabel extends StatelessWidget {
 }
 
 class _GlassSurface extends StatelessWidget {
-  const _GlassSurface({required this.borderRadius, required this.child});
+  const _GlassSurface({
+    required this.borderRadius,
+    required this.child,
+    this.blur = true,
+  });
 
   final BorderRadius borderRadius;
   final Widget child;
+  final bool blur;
 
   @override
   Widget build(BuildContext context) {
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.81),
+        border: Border.all(color: Colors.white, width: 1.5),
+        borderRadius: borderRadius,
+      ),
+      child: child,
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
@@ -204,17 +206,12 @@ class _GlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.81),
-              border: Border.all(color: Colors.white, width: 1.5),
-              borderRadius: borderRadius,
-            ),
-            child: child,
-          ),
-        ),
+        child: blur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: surface,
+              )
+            : surface,
       ),
     );
   }

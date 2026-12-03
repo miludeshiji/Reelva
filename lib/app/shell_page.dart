@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:reelva/app/desktop_preferences.dart';
 import 'package:reelva/app/theme/reelva_theme.dart';
 import 'package:reelva/shared/widgets/glass_navigation.dart';
 
@@ -78,31 +80,75 @@ class AppShell extends StatelessWidget {
           '/settings',
         }.contains(GoRouterState.of(context).uri.path);
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (isWide)
-          Material(
-            color: ReelvaDesign.background,
-            child: GlassSidebar(
-              selectedIndex: navigationShell.currentIndex,
-              onDestinationSelected: _onDestinationSelected,
-            ),
-          ),
-        Expanded(
-          child: Scaffold(
-            backgroundColor: ReelvaDesign.background,
-            extendBody: showBottomNavigationBar,
-            body: navigationShell,
-            bottomNavigationBar: showBottomNavigationBar
-                ? GlassBottomNavigationBar(
-                    selectedIndex: navigationShell.currentIndex,
-                    onDestinationSelected: _onDestinationSelected,
-                  )
-                : null,
-          ),
+    return Consumer(
+      child: RepaintBoundary(
+        child: Scaffold(
+          backgroundColor: ReelvaDesign.background,
+          extendBody: showBottomNavigationBar,
+          body: navigationShell,
+          bottomNavigationBar: showBottomNavigationBar
+              ? GlassBottomNavigationBar(
+                  selectedIndex: navigationShell.currentIndex,
+                  onDestinationSelected: _onDestinationSelected,
+                )
+              : null,
         ),
-      ],
+      ),
+      builder: (context, ref, content) {
+        final isCollapsed = ref.watch(sidebarCollapsedProvider);
+        final sidebar = isWide
+            ? Material(
+                color: ReelvaDesign.background,
+                child: GlassSidebar(
+                  isCollapsed: isCollapsed,
+                  selectedIndex: navigationShell.currentIndex,
+                  onDestinationSelected: _onDestinationSelected,
+                  onToggle: ref.read(sidebarCollapsedProvider.notifier).toggle,
+                ),
+              )
+            : null;
+        return TweenAnimationBuilder<double>(
+          tween: Tween(
+            end: isCollapsed
+                ? GlassSidebar.collapsedWidth
+                : GlassSidebar.expandedWidth,
+          ),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : GlassSidebar.transitionDuration,
+          curve: Curves.easeInOutCubic,
+          child: content,
+          builder: (context, sidebarWidth, child) {
+            final visibleWidth = isWide ? sidebarWidth : 0.0;
+            // 过渡中沿用较宽的内容布局，完全展开时才收窄。平移后裁掉窗外的内容。
+            final contentInset =
+                isWide && sidebarWidth != GlassSidebar.expandedWidth
+                ? GlassSidebar.collapsedWidth
+                : visibleWidth;
+            return Stack(
+              children: [
+                if (sidebar != null)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: sidebarWidth,
+                    child: sidebar,
+                  ),
+                Positioned.fill(
+                  left: contentInset,
+                  child: ClipRect(
+                    child: Transform.translate(
+                      offset: Offset(visibleWidth - contentInset, 0),
+                      child: child,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }
