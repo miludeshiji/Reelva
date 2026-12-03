@@ -19,6 +19,7 @@ import 'domain/source_models.dart';
 typedef _SourceDirectory = ({
   List<MediaEntry> entries,
   Stream<Map<String, LibraryFileMatch>> matches,
+  bool? cachedRefreshFailed,
 });
 
 class SourceFilesPage extends ConsumerStatefulWidget {
@@ -59,7 +60,13 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
       if (adapter == null) throw const MediaSourceException('此媒体源暂时无法浏览');
       if (!mounted) return;
       setState(() {
-        _browser = SourceBrowser(source: source, adapter: adapter);
+        _browser = SourceBrowser(
+          source: source,
+          adapter: adapter,
+          cachedDirectory: source.isCloudSource
+              ? (id) => repo.cachedCloudDirectory(source, id)
+              : null,
+        );
         _path.add((id: source.rootLocator, name: source.name));
         _entries = _readDirectory(source.rootLocator);
         _error = null;
@@ -80,11 +87,16 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
     }
   }
 
-  Future<_SourceDirectory> _readDirectory(String id) async {
+  Future<_SourceDirectory> _readDirectory(
+    String id, {
+    bool refresh = false,
+  }) async {
     final repo = ref.read(mediaLibraryRepositoryProvider);
-    final entries = await _browser!.listDirectory(id);
+    final browser = _browser!;
+    final entries = await browser.listDirectory(id, refresh: refresh);
     return (
       entries: entries,
+      cachedRefreshFailed: browser.cachedRefreshFailed(id),
       matches: repo.watchSourceFileMatches(widget.sourceId, [
         for (final entry in entries)
           if (!entry.isDirectory) entry.externalId,
@@ -112,8 +124,7 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
     if (_browser == null) {
       _loadSource();
     } else {
-      _browser!.refreshDirectory(_path.last.id);
-      setState(() => _entries = _readDirectory(_path.last.id));
+      setState(() => _entries = _readDirectory(_path.last.id, refresh: true));
     }
   }
 
@@ -475,50 +486,77 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
                                 }
                                 final directory = snapshot.data!;
                                 final entries = directory.entries;
-                                if (entries.isEmpty) {
-                                  return const EmptyStateView(
-                                    icon: Icons.folder_open,
-                                    title: '此目录没有视频',
-                                    message: '可返回上级目录查看其他文件夹。',
-                                  );
-                                }
-                                return StreamBuilder<
-                                  Map<String, LibraryFileMatch>
-                                >(
-                                  stream: directory.matches,
-                                  builder: (context, matches) =>
-                                      ListView.separated(
-                                        key: const Key('source_files_list'),
-                                        padding: const EdgeInsets.fromLTRB(
-                                          24,
-                                          8,
-                                          24,
-                                          24,
-                                        ),
-                                        itemCount: entries.length,
-                                        separatorBuilder: (_, index) =>
-                                            const SizedBox(height: 12),
-                                        itemBuilder: (context, index) {
-                                          final entry = entries[index];
-                                          final subtitle = entry.isDirectory
-                                              ? '文件夹'
-                                              : matches.hasError
-                                              ? '匹配状态读取失败，请刷新目录'
-                                              : !matches.hasData ||
-                                                    matches.connectionState ==
-                                                        ConnectionState.waiting
-                                              ? '正在读取匹配状态…'
-                                              : _matchLabel(
-                                                  matches.data![entry
-                                                      .externalId],
+                                final content = entries.isEmpty
+                                    ? const EmptyStateView(
+                                        icon: Icons.folder_open,
+                                        title: '此目录没有视频',
+                                        message: '可返回上级目录查看其他文件夹。',
+                                      )
+                                    : StreamBuilder<
+                                        Map<String, LibraryFileMatch>
+                                      >(
+                                        stream: directory.matches,
+                                        builder: (context, matches) =>
+                                            ListView.separated(
+                                              key: const Key(
+                                                'source_files_list',
+                                              ),
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    24,
+                                                    8,
+                                                    24,
+                                                    24,
+                                                  ),
+                                              itemCount: entries.length,
+                                              separatorBuilder: (_, index) =>
+                                                  const SizedBox(height: 12),
+                                              itemBuilder: (context, index) {
+                                                final entry = entries[index];
+                                                final subtitle =
+                                                    entry.isDirectory
+                                                    ? '文件夹'
+                                                    : matches.hasError
+                                                    ? '匹配状态读取失败，请刷新目录'
+                                                    : !matches.hasData ||
+                                                          matches.connectionState ==
+                                                              ConnectionState
+                                                                  .waiting
+                                                    ? '正在读取匹配状态…'
+                                                    : _matchLabel(
+                                                        matches.data![entry
+                                                            .externalId],
+                                                      );
+                                                return _entryCard(
+                                                  entry,
+                                                  busy,
+                                                  subtitle,
                                                 );
-                                          return _entryCard(
-                                            entry,
-                                            busy,
-                                            subtitle,
-                                          );
-                                        },
+                                              },
+                                            ),
+                                      );
+                                final refreshFailed =
+                                    directory.cachedRefreshFailed;
+                                if (refreshFailed == null) return content;
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 24,
                                       ),
+                                      child: Text(
+                                        refreshFailed
+                                            ? '目录刷新未完成，显示本机缓存'
+                                            : '显示本机缓存',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ),
+                                    Expanded(child: content),
+                                  ],
                                 );
                               },
                             ),

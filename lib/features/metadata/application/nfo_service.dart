@@ -26,10 +26,14 @@ class NfoResult {
 }
 
 class NfoDirectoryContext {
-  NfoDirectoryContext(this.directory, this.document, this.entries);
+  NfoDirectoryContext(this.directory, this.entries, this._read);
+
   final List<MediaEntry> entries;
   final String directory;
-  final NfoDocument document;
+  final Future<NfoDocument?> Function() _read;
+  Future<NfoDocument?>? _document;
+  Future<NfoDocument?> get document => _document ??= _read();
+
   int? workId;
 }
 
@@ -107,24 +111,64 @@ class NfoService {
     List<MediaEntry> entries, {
     NfoDirectoryContext? inherited,
     void Function(String)? onError,
+  }) => _importDirectory(
+    source,
+    directory,
+    entries,
+    inherited: inherited,
+    onError: onError,
+  );
+
+  Future<NfoDirectoryContext?> refreshCloudDirectory(
+    MediaSourceConfig source,
+    String directory,
+    List<MediaEntry> entries, {
+    required Set<String>? changedEntryIds,
+    NfoDirectoryContext? inherited,
+    void Function(String)? onError,
+  }) => _importDirectory(
+    source,
+    directory,
+    entries,
+    changedEntryIds: changedEntryIds,
+    refreshArtwork: changedEntryIds == null,
+    inherited: inherited,
+    onError: onError,
+  );
+
+  Future<NfoDirectoryContext?> _importDirectory(
+    MediaSourceConfig source,
+    String directory,
+    List<MediaEntry> entries, {
+    Set<String>? changedEntryIds,
+    bool refreshArtwork = false,
+    NfoDirectoryContext? inherited,
+    void Function(String)? onError,
   }) async {
     final adapter = adapters[source.kind];
     if (adapter is! MediaSidecarAdapter) return inherited;
     var context = inherited;
     final show = _entry(entries, 'tvshow.nfo');
     if (show != null) {
-      try {
-        final document = await _read(source, adapter, show);
-        if (document.kind != 'tvshow') {
-          throw const MetadataException('tvshow.nfo 类型不正确');
+      context = NfoDirectoryContext(directory, entries, () async {
+        try {
+          final document = await _read(source, adapter, show);
+          if (document.kind != 'tvshow') {
+            throw const MetadataException('tvshow.nfo 类型不正确');
+          }
+          return document;
+        } catch (e, st) {
+          AppLogger.instance.error('读取剧集 NFO 失败', error: e, stackTrace: st);
+          onError?.call('剧集 NFO 读取失败，请检查文件内容或访问权限');
+          return null;
         }
-        context = NfoDirectoryContext(directory, document, entries);
-      } catch (e, st) {
-        AppLogger.instance.error('读取剧集 NFO 失败', error: e, stackTrace: st);
-        onError?.call('剧集 NFO 读取失败，请检查文件内容或访问权限');
+      });
+      if (changedEntryIds == null && await context.document == null) {
         return null;
       }
     }
+    // 普通刷新将剧集 NFO 延迟到新增或改动的分集实际需要时读取。
+    if (changedEntryIds?.isEmpty ?? false) return context;
     final mediaExtensions = source.indexedExtensions;
     final indexed = await repository.metadataFiles(
       sourceId: source.id,
@@ -145,10 +189,15 @@ class NfoService {
         .where((entry) => byId.containsKey(entry.externalId))
         .toList();
     for (final entry in videos) {
+      if (changedEntryIds != null &&
+          !changedEntryIds.contains(entry.externalId)) {
+        continue;
+      }
       final file = byId[entry.externalId]!;
       // 仅在上次写回后没有新的本机修改时，允许读取其他设备更新的 NFO。
       if (file.locked && !await _metadataWasSaved(file)) continue;
       try {
+        final showDocument = await context?.document;
         final nfo =
             _entry(entries, '${p.basenameWithoutExtension(entry.name)}.nfo') ??
             (videos.length == 1 ? _entry(entries, 'movie.nfo') : null);
@@ -159,12 +208,12 @@ class NfoService {
         if (document?.kind == 'movie') {
           metadata = document!.metadata;
         } else if (document?.kind == 'episodedetails') {
-          metadata = context?.document.metadata ?? document!.metadata;
+          metadata = showDocument?.metadata ?? document!.metadata;
           if (metadata.title.isEmpty) {
             throw const MetadataException('分集缺少所属电视剧信息');
           }
           episode = document!.episode;
-        } else if (document == null && context != null) {
+        } else if (document == null && showDocument != null) {
           final matching = MatchingFile(
             fileId: file.fileId,
             name: file.name,
@@ -181,13 +230,30 @@ class NfoService {
           }
           final numbers = matching.seriesNumbers;
           if (numbers.season == null || numbers.episode == null) continue;
-          metadata = context.document.metadata;
+          metadata = showDocument.metadata;
           episode = TmdbEpisode(
             seasonNumber: numbers.season!,
             episodeNumber: numbers.episode!,
           );
         }
-        if (metadata == null) continue;
+        if (metadata == null) {
+          if (refreshArtwork && videos.length == 1) {
+            await _indexArtwork(source, file.workId, entries, document);
+          }
+          continue;
+        }
+        if (source.isCloudSource &&
+            context != null &&
+            context.workId == null &&
+            showDocument != null &&
+            metadata.type == 'series' &&
+            metadata.tmdbId == null) {
+          context.workId = await repository.findCloudNfoSeries(
+            source,
+            context.directory,
+            metadata,
+          );
+        }
         final workId = await repository.applyMetadataToFiles(
           {file.fileId: episode},
           metadata,
@@ -214,7 +280,7 @@ class NfoService {
           source,
           workId,
           artEntries,
-          metadata.type == 'series' ? context?.document : document,
+          metadata.type == 'series' ? showDocument : document,
         );
         final imported = await repository.metadataFiles(fileIds: [file.fileId]);
         if (imported.isNotEmpty) await _rememberSavedMetadata(imported.single);

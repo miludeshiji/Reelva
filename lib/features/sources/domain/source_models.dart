@@ -22,6 +22,10 @@ const List<String> defaultExcludedDirectories = [
   'System Volume Information',
 ];
 
+enum SourceRefreshMode { normal, deep }
+
+typedef CachedMediaDirectory = ({List<MediaEntry> entries, bool refreshFailed});
+
 /// 用根目录和区分大小写的用户名识别账号，数据库只保存摘要。
 String webdavAccountKeyFor(String rootLocator, String username) =>
     sha256.convert(utf8.encode(jsonEncode([rootLocator, username]))).toString();
@@ -53,6 +57,8 @@ class MediaSourceConfig {
   final int scanRevision;
   final DateTime? lastScanAt;
   final String? errorMessage;
+
+  bool get isCloudSource => const {'webdav', 'smb', 'openlist'}.contains(kind);
 
   Set<String> get indexedExtensions => {
     ...extensions.map(

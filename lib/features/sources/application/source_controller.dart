@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -14,6 +16,7 @@ import '../../player/domain/playback_resource.dart';
 import '../../player/domain/strm_file.dart';
 import '../../player/infrastructure/strm_playback.dart';
 import '../domain/media_sidecar_adapter.dart';
+import '../domain/media_source_adapter.dart';
 import '../domain/source_models.dart';
 import '../domain/openlist_models.dart';
 import '../infrastructure/openlist_service.dart';
@@ -285,15 +288,33 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
   /// - 异步广度优先遍历子目录，跳过隐藏项、排除目录与已访问目录，防止死循环；
   /// - 批量（~100）提交数据库事务并节流更新进度，避免单文件频繁通知重建；
   /// - 关键异步操作之间及 finishScan 前严格检测取消标志；
-  /// - 遇到权限错误或子目录枚举异常时整体失败，不回退为空列表，确保旧数据不被误标记离线。
-  Future<void> refreshSource(int id) {
+  /// - 云端目录完整返回后才合并结果，失败子目录保留上次索引。
+  Future<void> refreshSource(int id) =>
+      _refreshSource(id, SourceRefreshMode.normal);
+
+  Future<void> deepRefreshSource(int id) =>
+      _refreshSource(id, SourceRefreshMode.deep);
+
+  Future<void> refreshCloudSources(
+    Iterable<MediaSourceConfig> sources,
+    SourceRefreshMode mode,
+  ) async {
+    for (final source in sources) {
+      if (_disposed || !ref.mounted) return;
+      if (source.enabled && source.isCloudSource) {
+        await _refreshSource(source.id, mode);
+      }
+    }
+  }
+
+  Future<void> _refreshSource(int id, SourceRefreshMode mode) {
     final inFlight = _activeScans[id];
     if (inFlight != null) {
       return inFlight;
     }
 
     _cancellations[id] = false;
-    final future = _executeScan(id);
+    final future = _executeScan(id, mode);
     _activeScans[id] = future;
     future.whenComplete(() {
       _activeScans.remove(id);
@@ -583,7 +604,46 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     }
   }
 
-  Future<void> _executeScan(int id) async {
+  Future<List<MediaEntry>> _readCloudDirectory(
+    MediaSourceConfig source,
+    MediaSourceAdapter adapter,
+    String directory,
+  ) async {
+    Future<List<MediaEntry>> read() => adapter
+        .listEntries(source, directory)
+        .takeWhile((_) => _cancellations[source.id] != true)
+        .toList();
+
+    try {
+      return await read();
+    } catch (error) {
+      final retryable = switch (error) {
+        MediaSourceException(:final code) => const {
+          'network_timeout',
+          'network_error',
+          'timeout',
+          'connection_failed',
+          'unavailable',
+        }.contains(code),
+        DioException(:final type, :final error) =>
+          const {
+                DioExceptionType.connectionTimeout,
+                DioExceptionType.sendTimeout,
+                DioExceptionType.receiveTimeout,
+              }.contains(type) ||
+              error is SocketException ||
+              error is HttpException,
+        SocketException() || HttpException() => true,
+        _ => false,
+      };
+      if (!retryable || _cancellations[source.id] == true) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (_cancellations[source.id] == true) return const [];
+      return read();
+    }
+  }
+
+  Future<void> _executeScan(int id, SourceRefreshMode mode) async {
     final watch = Stopwatch()..start();
     AppLogger.instance.info('开始扫描：sourceId=$id', module: '扫描');
     _safeSetState(
@@ -659,8 +719,11 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     final visitedDirIds = <String>{source.rootLocator};
     int visitedCount = 0;
     int videoCount = 0;
+    int failedDirectories = 0;
     final batch = <MediaEntry>[];
     const batchSize = 100;
+    void reportNfoError(String message) =>
+        ref.read(nfoControllerProvider.notifier).reportError(message);
 
     try {
       while (queue.isNotEmpty) {
@@ -679,7 +742,43 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
 
         final directoryEntries = <MediaEntry>[];
         final childDirectories = <String>[];
-        final stream = adapter.listEntries(source, currentDirId);
+        final Stream<MediaEntry> stream;
+        if (source.isCloudSource) {
+          try {
+            final entries = await _readCloudDirectory(
+              source,
+              adapter,
+              currentDirId,
+            );
+            if (_cancellations[id] == true) break;
+            stream = Stream.fromIterable(entries);
+          } catch (error) {
+            if (_cancellations[id] == true) break;
+            final code = error is MediaSourceException
+                ? error.code ?? 'directory_read_failed'
+                : 'directory_read_failed';
+            await repo.failCloudDirectory(source, currentDirId, code);
+            if (currentDirId == source.rootLocator ||
+                const {
+                  'unauthorized',
+                  'invalid_token',
+                  'invalid_grant',
+                  'authentication_failed',
+                  'credential_not_found',
+                  'credential_corrupt',
+                }.contains(code)) {
+              rethrow;
+            }
+            failedDirectories++;
+            AppLogger.instance.warning(
+              '跳过读取失败的目录：sourceId=$id，目录=$currentDirId，错误=$code',
+              module: '扫描',
+            );
+            continue;
+          }
+        } else {
+          stream = adapter.listEntries(source, currentDirId);
+        }
         await for (var entry in stream) {
           if (_cancellations[id] == true) {
             break;
@@ -728,7 +827,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             }
           }
 
-          if (batch.length >= batchSize) {
+          if (!source.isCloudSource && batch.length >= batchSize) {
             if (_cancellations[id] == true) {
               break;
             }
@@ -743,18 +842,42 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
           }
         }
         if (_cancellations[id] != true) {
-          if (batch.isNotEmpty) {
-            await repo.applyScanBatch(id, scanId, batch);
+          final NfoDirectoryContext? context;
+          final inherited = nfoContexts.remove(currentDirId);
+          if (source.isCloudSource) {
+            final changed = await repo.reconcileCloudDirectory(
+              source,
+              scanId,
+              currentDirId,
+              batch,
+            );
             batch.clear();
+            if (_cancellations[id] == true) break;
+            context = adapter is MediaSidecarAdapter
+                ? await nfoService.refreshCloudDirectory(
+                    source,
+                    currentDirId,
+                    directoryEntries,
+                    changedEntryIds: mode == SourceRefreshMode.normal
+                        ? changed
+                        : null,
+                    inherited: inherited,
+                    onError: reportNfoError,
+                  )
+                : inherited;
+          } else {
+            if (batch.isNotEmpty) {
+              await repo.applyScanBatch(id, scanId, batch);
+              batch.clear();
+            }
+            context = await nfoService.importDirectory(
+              source,
+              currentDirId,
+              directoryEntries,
+              inherited: inherited,
+              onError: reportNfoError,
+            );
           }
-          final context = await nfoService.importDirectory(
-            source,
-            currentDirId,
-            directoryEntries,
-            inherited: nfoContexts[currentDirId],
-            onError: (message) =>
-                ref.read(nfoControllerProvider.notifier).reportError(message),
-          );
           for (final child in childDirectories) {
             nfoContexts[child] = context;
           }
@@ -802,9 +925,21 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         return;
       }
 
-      await repo.finishScan(id, scanId);
+      final String? partialError;
+      if (failedDirectories > 0) {
+        partialError = '部分完成，$failedDirectories 个目录待重试';
+        await repo.failScan(id, partialError);
+        await repo.recognizePendingFiles();
+      } else {
+        partialError = null;
+        await repo.finishScan(
+          id,
+          scanId,
+          markUnseenUnavailable: !source.isCloudSource,
+        );
+      }
       AppLogger.instance.info(
-        '扫描完成：sourceId=$id，目录=$visitedCount，视频=$videoCount，耗时=${watch.elapsedMilliseconds}ms',
+        '扫描结束：sourceId=$id，目录=$visitedCount，视频=$videoCount，失败目录=$failedDirectories，耗时=${watch.elapsedMilliseconds}ms',
         module: '扫描',
       );
       _safeSetState(
@@ -815,7 +950,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             cancelled: false,
             visited: visitedCount,
             videos: videoCount,
-            clearError: true,
+            failedDirectories: failedDirectories,
+            error: partialError,
+            clearError: partialError == null,
           ),
         },
       );

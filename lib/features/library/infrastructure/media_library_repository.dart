@@ -699,6 +699,210 @@ class MediaLibraryRepository {
     });
   }
 
+  /// 云端各适配器的条目 ID 都是正斜杠分隔的路径。SMB 使用共享内的路径。
+  String _cloudDirectoryPath(MediaSourceConfig source, String directoryId) {
+    if (directoryId != source.rootLocator) return directoryId;
+    if (source.kind != 'smb') return '';
+    final segments = Uri.parse(source.rootLocator).pathSegments
+        .where((segment) => segment.isNotEmpty);
+    return '/${segments.skip(1).join('/')}';
+  }
+
+  String _directoryPrefix(String path) =>
+      path.isEmpty || path == '/' ? path : '$path/';
+
+  Expression<bool> _underDirectory(Expression<String> id, String prefix) {
+    if (prefix.isEmpty) return const Constant(true);
+    // 以斜杠后的 ASCII 字符作为索引上界，区分大小写和相似目录名。
+    final upperBound = '${prefix.substring(0, prefix.length - 1)}0';
+    return id.isBiggerOrEqualValue(prefix) & id.isSmallerThanValue(upperBound);
+  }
+
+  Future<List<MediaEntryData>> _cloudDirectoryEntries(
+    int sourceId,
+    String directory,
+  ) {
+    final prefix = _directoryPrefix(directory);
+    return (db.select(db.mediaEntries)..where(
+          (entry) =>
+              entry.sourceId.equals(sourceId) &
+              _underDirectory(entry.externalEntryId, prefix) &
+              CustomExpression<bool>(
+                "instr(substr(external_entry_id, ${prefix.runes.length + 1}), '/') = 0",
+              ),
+        ))
+        .get();
+  }
+
+  String _cloudDirectoryKey(int sourceId, String directory) =>
+      'cloud_directory:$sourceId:$directory';
+
+  Future<Map<String, dynamic>> _cloudDirectoryState(String key) async {
+    final row = await (db.select(
+      db.syncState,
+    )..where((state) => state.key.equals(key))).getSingleOrNull();
+    return row == null ? {} : jsonDecode(row.value) as Map<String, dynamic>;
+  }
+
+  Future<void> _saveCloudDirectoryState(
+    String key,
+    Map<String, dynamic> state,
+  ) => db
+      .into(db.syncState)
+      .insertOnConflictUpdate(
+        SyncStateCompanion.insert(key: key, value: jsonEncode(state)),
+      );
+
+  Future<CachedMediaDirectory?> cachedCloudDirectory(
+    MediaSourceConfig source,
+    String directoryId,
+  ) async {
+    final directory = _cloudDirectoryPath(source, directoryId);
+    final rows = await _cloudDirectoryEntries(source.id, directory);
+    final state = await _cloudDirectoryState(
+      _cloudDirectoryKey(source.id, directory),
+    );
+    final entries = [
+      for (final row in rows)
+        if (row.available)
+          MediaEntry(
+            externalId: row.externalEntryId,
+            locator: row.relativeLocator,
+            name: row.name,
+            isDirectory: row.isDirectory,
+            size: row.size,
+            modifiedAt: row.modifiedAt == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(row.modifiedAt!),
+            etag: row.etag,
+          ),
+    ];
+    if (entries.isEmpty && state['lastSuccessAt'] == null) return null;
+    return (entries: entries, refreshFailed: state['error'] != null);
+  }
+
+  Future<void> failCloudDirectory(
+    MediaSourceConfig source,
+    String directoryId,
+    String error,
+  ) async {
+    final key = _cloudDirectoryKey(
+      source.id,
+      _cloudDirectoryPath(source, directoryId),
+    );
+    await _saveCloudDirectoryState(key, {
+      ...await _cloudDirectoryState(key),
+      'error': error,
+    });
+  }
+
+  /// 仅对已经完整读取的父目录合并增删，避免未读到的子树被整体标记离线。
+  Future<Set<String>> reconcileCloudDirectory(
+    MediaSourceConfig source,
+    int scanId,
+    String directoryId,
+    List<MediaEntry> entries,
+  ) => db.transaction(() async {
+    final directory = _cloudDirectoryPath(source, directoryId);
+    final previous = {
+      for (final entry in await _cloudDirectoryEntries(source.id, directory))
+        entry.externalEntryId: entry,
+    };
+    final current = {for (final entry in entries) entry.externalId: entry};
+    final changes = <MediaEntry>[];
+    for (final entry in current.values) {
+      final old = previous[entry.externalId];
+      if (old == null || !old.available || _entryChanged(old, entry)) {
+        changes.add(entry);
+      }
+    }
+    await applyScanBatch(source.id, scanId, changes);
+
+    for (final old in previous.values) {
+      final incoming = current[old.externalEntryId];
+      if (incoming == null && old.available) {
+        await (db.update(db.mediaEntries)
+              ..where((entry) => entry.id.equals(old.id)))
+            .write(const MediaEntriesCompanion(available: Value(false)));
+      }
+      if (old.isDirectory &&
+          old.available &&
+          (incoming == null || !incoming.isDirectory)) {
+        await (db.update(db.mediaEntries)..where(
+              (entry) =>
+                  entry.sourceId.equals(source.id) &
+                  entry.available.equals(true) &
+                  _underDirectory(
+                    entry.externalEntryId,
+                    _directoryPrefix(old.externalEntryId),
+                  ),
+            ))
+            .write(const MediaEntriesCompanion(available: Value(false)));
+      }
+    }
+    await _saveCloudDirectoryState(_cloudDirectoryKey(source.id, directory), {
+      'lastSuccessAt': DateTime.now().millisecondsSinceEpoch,
+    });
+    return {
+      for (final entry in changes)
+        if (!entry.isDirectory) entry.externalId,
+    };
+  });
+
+  bool _entryChanged(MediaEntryData old, MediaEntry entry) =>
+      old.externalEntryId != entry.externalId ||
+      old.size != entry.size ||
+      old.modifiedAt != entry.modifiedAt?.millisecondsSinceEpoch ||
+      old.etag != entry.etag ||
+      old.name != entry.name ||
+      old.relativeLocator != entry.locator ||
+      old.isDirectory != entry.isDirectory;
+
+  Future<int?> findCloudNfoSeries(
+    MediaSourceConfig source,
+    String directoryId,
+    WorkMetadata metadata,
+  ) async {
+    final works = db.works;
+    final entries = db.mediaEntries;
+    final prefix = _directoryPrefix(_cloudDirectoryPath(source, directoryId));
+    final query =
+        db.selectOnly(works, distinct: true).join([
+            innerJoin(db.seasons, db.seasons.seriesId.equalsExp(works.id)),
+            innerJoin(
+              db.episodes,
+              db.episodes.seasonId.equalsExp(db.seasons.id),
+            ),
+            innerJoin(
+              db.mediaAssignments,
+              db.mediaAssignments.episodeId.equalsExp(db.episodes.id),
+            ),
+            innerJoin(
+              db.mediaFiles,
+              db.mediaFiles.id.equalsExp(db.mediaAssignments.fileId),
+            ),
+            innerJoin(entries, entries.id.equalsExp(db.mediaFiles.entryId)),
+            leftOuterJoin(
+              db.externalIds,
+              db.externalIds.workId.equalsExp(works.id) &
+                  db.externalIds.provider.equals('tmdb'),
+            ),
+          ])
+          ..addColumns([works.id])
+          ..where(
+            entries.sourceId.equals(source.id) &
+                entries.available.equals(true) &
+                _underDirectory(entries.externalEntryId, prefix) &
+                works.metadataSource.equals('nfo') &
+                works.title.equals(metadata.title) &
+                works.year.equalsNullable(metadata.year) &
+                db.externalIds.id.isNull(),
+          )
+          ..limit(2);
+    final matches = await query.get();
+    return matches.length == 1 ? matches.single.read(works.id) : null;
+  }
+
   Future<void> applyScanBatch(
     int sourceId,
     int scanId,
@@ -733,18 +937,7 @@ class MediaLibraryRepository {
         int entryId;
         if (existing != null) {
           entryId = existing.id;
-          final existingMs = existing.modifiedAt;
-
-          final statChanged =
-              existing.externalEntryId != entry.externalId ||
-              existing.size != entry.size ||
-              existingMs != incomingMs ||
-              existing.etag != entry.etag ||
-              existing.name != entry.name ||
-              existing.relativeLocator != entry.locator ||
-              existing.isDirectory != entry.isDirectory;
-
-          if (statChanged) {
+          if (_entryChanged(existing, entry)) {
             await (db.update(
               db.mediaEntries,
             )..where((e) => e.id.equals(entryId))).write(
@@ -801,7 +994,11 @@ class MediaLibraryRepository {
     });
   }
 
-  Future<void> finishScan(int sourceId, int scanId) async {
+  Future<void> finishScan(
+    int sourceId,
+    int scanId, {
+    bool markUnseenUnavailable = true,
+  }) async {
     await db.transaction(() async {
       final source = await (db.select(
         db.mediaSources,
@@ -812,12 +1009,14 @@ class MediaLibraryRepository {
         return;
       }
 
-      await (db.update(db.mediaEntries)..where(
-            (e) =>
-                e.sourceId.equals(sourceId) &
-                e.lastSeenScanId.equals(scanId).not(),
-          ))
-          .write(const MediaEntriesCompanion(available: Value(false)));
+      if (markUnseenUnavailable) {
+        await (db.update(db.mediaEntries)..where(
+              (e) =>
+                  e.sourceId.equals(sourceId) &
+                  e.lastSeenScanId.equals(scanId).not(),
+            ))
+            .write(const MediaEntriesCompanion(available: Value(false)));
+      }
 
       await (db.update(
         db.mediaSources,

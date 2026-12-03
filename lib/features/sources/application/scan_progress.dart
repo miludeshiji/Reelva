@@ -8,6 +8,7 @@ class ScanProgress {
     this.videos = 0,
     this.running = false,
     this.cancelled = false,
+    this.failedDirectories = 0,
     this.error,
   });
 
@@ -15,6 +16,7 @@ class ScanProgress {
   final int videos;
   final bool running;
   final bool cancelled;
+  final int failedDirectories;
   final String? error;
 
   ScanProgress copyWith({
@@ -22,6 +24,7 @@ class ScanProgress {
     int? videos,
     bool? running,
     bool? cancelled,
+    int? failedDirectories,
     String? error,
     bool clearError = false,
   }) {
@@ -30,6 +33,7 @@ class ScanProgress {
       videos: videos ?? this.videos,
       running: running ?? this.running,
       cancelled: cancelled ?? this.cancelled,
+      failedDirectories: failedDirectories ?? this.failedDirectories,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -43,12 +47,20 @@ class ScanProgress {
           videos == other.videos &&
           running == other.running &&
           cancelled == other.cancelled &&
+          failedDirectories == other.failedDirectories &&
           error == other.error;
 
   @override
-  int get hashCode => Object.hash(visited, videos, running, cancelled, error);
+  int get hashCode => Object.hash(
+    visited,
+    videos,
+    running,
+    cancelled,
+    failedDirectories,
+    error,
+  );
 
   @override
   String toString() =>
-      'ScanProgress(visited: $visited, videos: $videos, running: $running, cancelled: $cancelled, error: $error)';
+      'ScanProgress(visited: $visited, videos: $videos, running: $running, cancelled: $cancelled, failedDirectories: $failedDirectories, error: $error)';
 }

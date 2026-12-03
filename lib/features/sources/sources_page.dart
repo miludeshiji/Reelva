@@ -111,6 +111,12 @@ class SourcesPage extends ConsumerWidget {
                         ],
                       ),
                       data: (sources) {
+                        final cloudSources = sources
+                            .where(
+                              (source) =>
+                                  source.enabled && source.isCloudSource,
+                            )
+                            .toList();
                         final connectedHeader = Row(
                           children: [
                             const Expanded(
@@ -135,6 +141,33 @@ class SourcesPage extends ConsumerWidget {
                                 ),
                               ),
                             ),
+                            if (cloudSources.isNotEmpty)
+                              PopupMenuButton<SourceRefreshMode>(
+                                key: const Key('refresh_cloud_sources_button'),
+                                icon: const Icon(
+                                  Icons.cloud_sync_outlined,
+                                  size: 20,
+                                ),
+                                tooltip: '刷新全部云端源',
+                                enabled: !cloudSources.any(
+                                  (source) =>
+                                      scanProgressMap[source.id]?.running ??
+                                      false,
+                                ),
+                                onSelected: (mode) => ref
+                                    .read(sourceControllerProvider.notifier)
+                                    .refreshCloudSources(cloudSources, mode),
+                                itemBuilder: (context) => const [
+                                  GlassPopupMenuItem(
+                                    value: SourceRefreshMode.normal,
+                                    child: Text('普通刷新'),
+                                  ),
+                                  GlassPopupMenuItem(
+                                    value: SourceRefreshMode.deep,
+                                    child: Text('深度刷新'),
+                                  ),
+                                ],
+                              ),
                           ],
                         );
                         final sourceList = Column(
@@ -336,6 +369,7 @@ class _ScanSummary extends StatelessWidget {
     var visited = 0;
     var videos = 0;
     var errors = 0;
+    var partial = 0;
     var cancelled = 0;
     var unscanned = 0;
     var disabled = 0;
@@ -347,7 +381,11 @@ class _ScanSummary extends StatelessWidget {
         visited += progress.visited;
         videos += progress.videos;
       } else {
-        if ((progress?.error ?? source.errorMessage) != null) errors++;
+        if ((progress?.failedDirectories ?? 0) > 0) {
+          partial++;
+        } else if ((progress?.error ?? source.errorMessage) != null) {
+          errors++;
+        }
         if (progress?.cancelled ?? false) cancelled++;
       }
       if (!source.enabled) disabled++;
@@ -363,6 +401,8 @@ class _ScanSummary extends StatelessWidget {
         ? '正在扫描 $running 个媒体源'
         : errors > 0
         ? '扫描异常'
+        : partial > 0
+        ? '刷新部分完成'
         : cancelled > 0
         ? '扫描已取消'
         : latestScanAt == null
@@ -370,6 +410,7 @@ class _ScanSummary extends StatelessWidget {
         : '扫描记录';
     final states = [
       if (errors > 0) '$errors 个源扫描异常',
+      if (partial > 0) '$partial 个源部分完成',
       if (cancelled > 0) '$cancelled 个源已取消扫描',
       if (unscanned > 0) '$unscanned 个源尚未扫描',
       if (disabled > 0) '$disabled 个源已停用',
@@ -463,6 +504,7 @@ class _SourceCard extends ConsumerWidget {
     final colorScheme = theme.colorScheme;
     final isScanning = progress?.running ?? false;
     final activeError = progress?.error ?? source.errorMessage;
+    final partial = (progress?.failedDirectories ?? 0) > 0;
     final cloudDriver = source.kind == 'openlist'
         ? ref.watch(_cloudDriverProvider(source.rootLocator)).asData?.value
         : null;
@@ -483,6 +525,8 @@ class _SourceCard extends ConsumerWidget {
         ? '正在扫描'
         : !source.enabled
         ? '已停用'
+        : partial
+        ? '部分完成'
         : activeError != null
         ? '扫描异常'
         : (progress?.cancelled ?? false)
@@ -588,6 +632,9 @@ class _SourceCard extends ConsumerWidget {
                             source: source,
                           );
                           break;
+                        case 'deep_refresh':
+                          await _refresh(context, ref, deep: true);
+                          break;
                         case 'remove':
                           await _showRemoveDialog(context, ref);
                           break;
@@ -597,6 +644,19 @@ class _SourceCard extends ConsumerWidget {
                       final isRemote =
                           source.kind == 'webdav' || source.kind == 'smb';
                       return [
+                        if (source.isCloudSource &&
+                            source.enabled &&
+                            !isScanning)
+                          const GlassPopupMenuItem(
+                            value: 'deep_refresh',
+                            child: Row(
+                              children: [
+                                Icon(Icons.sync, size: 20),
+                                SizedBox(width: 8),
+                                Text('深度刷新'),
+                              ],
+                            ),
+                          ),
                         const GlassPopupMenuItem(
                           value: 'rename',
                           child: Row(
@@ -664,21 +724,8 @@ class _SourceCard extends ConsumerWidget {
                     GlassIconButton(
                       key: Key('source_refresh_button_${source.id}'),
                       icon: Icons.refresh,
-                      tooltip: '重新扫描',
-                      onPressed: () async {
-                        try {
-                          await ref
-                              .read(sourceControllerProvider.notifier)
-                              .refreshSource(source.id);
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          final msg = e is MediaSourceException
-                              ? e.message
-                              : '启动扫描失败，请重试';
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(msg)));
-                        }
-                      },
+                      tooltip: source.isCloudSource ? '普通刷新' : '重新扫描',
+                      onPressed: () => _refresh(context, ref),
                     ),
                 ],
               ),
@@ -751,6 +798,26 @@ class _SourceCard extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _refresh(
+    BuildContext context,
+    WidgetRef ref, {
+    bool deep = false,
+  }) async {
+    final controller = ref.read(sourceControllerProvider.notifier);
+    try {
+      if (deep) {
+        await controller.deepRefreshSource(source.id);
+      } else {
+        await controller.refreshSource(source.id);
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      final message = e is MediaSourceException ? e.message : '启动扫描失败，请重试';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Future<void> _showRenameDialog(BuildContext context, WidgetRef ref) async {
