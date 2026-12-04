@@ -419,49 +419,34 @@ class SettingsSubpage extends StatelessWidget {
       body: GlassBackground(
         child: SafeArea(
           bottom: false,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: ReelvaDesign.contentMaxWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GlassPageHeader(
+                title: title,
+                trailing: trailing,
+                leading: GlassIconButton(
+                  key: const Key('settings_subpage_back_button'),
+                  icon: Icons.arrow_back,
+                  size: ReelvaDesign.pageHeaderButtonSize,
+                  tooltip: '返回设置',
+                  onPressed: () => context.pop(),
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  GlassPageHeader(
-                    title: title,
-                    trailing: trailing,
-                    leading: GlassIconButton(
-                      key: const Key('settings_subpage_back_button'),
-                      icon: Icons.arrow_back,
-                      size: ReelvaDesign.pageHeaderButtonSize,
-                      tooltip: '返回设置',
-                      onPressed: () => context.pop(),
-                    ),
+              Expanded(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    ReelvaDesign.space24,
+                    ReelvaDesign.space8,
+                    ReelvaDesign.space24,
+                    ReelvaDesign.space32 + MediaQuery.paddingOf(context).bottom,
                   ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: EdgeInsets.fromLTRB(
-                        ReelvaDesign.space24,
-                        ReelvaDesign.space8,
-                        ReelvaDesign.space24,
-                        ReelvaDesign.space32 +
-                            MediaQuery.paddingOf(context).bottom,
-                      ),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 960),
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  child: child,
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

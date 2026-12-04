@@ -472,7 +472,10 @@ void _expectNavigation(WidgetTester tester, _Page page, bool desktop) {
 void _expectDesktopSubpage(WidgetTester tester, _Page page) {
   final sidebar = tester.getRect(find.byType(GlassSidebar));
   final availableWidth = tester.view.physicalSize.width - sidebar.right;
-  final expectedWidth = math.min(availableWidth, ReelvaDesign.contentMaxWidth);
+  final isSettingsSubpage = page.location.startsWith('/settings/');
+  final expectedWidth = isSettingsSubpage
+      ? availableWidth
+      : math.min(availableWidth, ReelvaDesign.contentMaxWidth);
   final header = tester.getRect(find.byType(GlassPageHeader));
   expect(
     header.width,
@@ -495,7 +498,7 @@ void _expectDesktopSubpage(WidgetTester tester, _Page page) {
     expect(advanced.left, greaterThan(connection.right));
     expect(connection.left, closeTo(header.left + ReelvaDesign.space24, 0.01));
     expect(advanced.right, closeTo(header.right - ReelvaDesign.space24, 0.01));
-  } else if (page != _Page.addSource) {
+  } else if (isSettingsSubpage) {
     final card = tester.getRect(
       find
           .descendant(
@@ -505,10 +508,7 @@ void _expectDesktopSubpage(WidgetTester tester, _Page page) {
           .first,
     );
     expect(card.left, closeTo(header.left + ReelvaDesign.space24, 0.01));
-    expect(
-      card.width,
-      closeTo(math.min(960, expectedWidth - ReelvaDesign.space24 * 2), 0.01),
-    );
+    expect(card.right, closeTo(header.right - ReelvaDesign.space24, 0.01));
   }
 }
 

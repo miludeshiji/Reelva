@@ -135,45 +135,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       backgroundColor: ReelvaDesign.background,
       body: SafeArea(
         bottom: false,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: ReelvaDesign.contentMaxWidth,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const GlassPageHeader(title: '设置'),
-                Expanded(
-                  child: SingleChildScrollView(
-                    controller: _scrollController,
-                    padding: EdgeInsets.only(
-                      bottom: MediaQuery.paddingOf(context).bottom,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        ReelvaDesign.space24,
-                        ReelvaDesign.space4,
-                        ReelvaDesign.space24,
-                        ReelvaDesign.space32,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          mediaSection,
-                          const SizedBox(height: ReelvaDesign.space32),
-                          storageSection,
-                          const SizedBox(height: ReelvaDesign.space32),
-                          otherSection,
-                        ],
-                      ),
-                    ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const GlassPageHeader(title: '设置'),
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    ReelvaDesign.space24,
+                    ReelvaDesign.space4,
+                    ReelvaDesign.space24,
+                    ReelvaDesign.space32,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      mediaSection,
+                      const SizedBox(height: ReelvaDesign.space32),
+                      storageSection,
+                      const SizedBox(height: ReelvaDesign.space32),
+                      otherSection,
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
