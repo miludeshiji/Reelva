@@ -776,8 +776,17 @@ class MediaKitPlayerEngine implements PlayerEngine {
             await nativePlayer.setProperty(entry.key, value);
           }
         }
-        // 先以 play: false 打开，等待底层就绪后再次确认 epoch
-        await _player.open(media, play: false);
+        // 先暂停加载，等待底层就绪后再次确认 epoch。
+        if (nativePlayer is NativePlayer && resource.isStrm) {
+          // STRM 禁止访问引用，使用 add 的 loadfile 路径绕过临时播放列表。
+          // stop 不清空 media_kit 的媒体队列，需清空后再添加以匹配本次续播位置。
+          nativePlayer.current = [];
+          await nativePlayer.setProperty('pause', 'yes');
+          await _player.add(media);
+          await nativePlayer.setProperty('playlist-pos', '0');
+        } else {
+          await _player.open(media, play: false);
+        }
         if (!_appliedInitialRate && !_disposed && epoch == _openEpoch) {
           final rate = _settings.defaultPlaybackRate;
           if (_player.state.rate != rate) await _player.setRate(rate);
