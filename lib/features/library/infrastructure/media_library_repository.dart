@@ -401,15 +401,20 @@ class MediaLibraryRepository {
         locator: entry.relativeLocator,
       ),
     );
+    // 从分配表逐条检查目标，避免对源里的每个文件重复扫描分配表。
     final candidates = await db
         .customSelect(
           '''
       SELECT me.relative_locator FROM media_assignments ma
-      JOIN media_files mf ON mf.id = ma.file_id
-      JOIN media_entries me ON me.id = mf.entry_id
-      LEFT JOIN episodes ep ON ep.id = ma.episode_id
-      LEFT JOIN seasons s ON s.id = ep.season_id
-      WHERE me.source_id = ? AND (ma.work_id = ? OR s.series_id = ?)
+      CROSS JOIN media_files mf ON mf.id = ma.file_id
+      CROSS JOIN media_entries me ON me.id = mf.entry_id
+      WHERE me.source_id = ? AND (
+        ma.work_id = ? OR ma.episode_id IN (
+          SELECT ep.id FROM seasons s
+          JOIN episodes ep ON ep.season_id = s.id
+          WHERE s.series_id = ?
+        )
+      )
     ''',
           variables: [
             Variable.withInt(source.id),
@@ -1579,28 +1584,6 @@ class MediaLibraryRepository {
     });
   }
 
-  /// 监视媒体作品列表，DB 层级分页。
-  ///
-  /// 首次发射前触发识别，包含启用源的不可用文件，排除全源停用的作品。
-  Stream<List<LibraryWork>> watchWorks({
-    int limit = 100,
-    String search = '',
-    String? type,
-    bool recentlyAdded = false,
-    bool unmatchedOnly = false,
-    bool matchedOnly = false,
-  }) async* {
-    await recognizePendingFiles();
-    yield* _watchWorksInternal(
-      limit: limit,
-      search: search,
-      type: type,
-      recentlyAdded: recentlyAdded,
-      unmatchedOnly: unmatchedOnly,
-      matchedOnly: matchedOnly,
-    );
-  }
-
   static const _workBaseSelectSql =
       '''
     SELECT 
@@ -1672,18 +1655,23 @@ class MediaLibraryRepository {
     );
   }
 
-  Stream<List<LibraryWork>> _watchWorksInternal({
-    required int limit,
-    required String search,
-    required String? type,
-    required bool recentlyAdded,
-    required bool unmatchedOnly,
-    required bool matchedOnly,
-  }) {
+  /// 监视已识别的媒体作品并在数据库内分页。
+  ///
+  /// 页面可先读取已有作品，补识别提交后列表自动更新。
+  Stream<List<LibraryWork>> watchWorks({
+    int limit = 100,
+    String search = '',
+    String? type,
+    bool recentlyAdded = false,
+    bool unmatchedOnly = false,
+    bool matchedOnly = false,
+    bool waitForRecognition = true,
+  }) async* {
+    if (waitForRecognition) await recognizePendingFiles();
     final variables = <Variable<Object>>[];
     var filters = '';
     if (unmatchedOnly) {
-      filters += " AND w.metadata_source = 'local' AND w.metadata_locked = 0";
+      filters += " AND w.metadata_source = 'local' AND w.metadata_locked = 0 AND wm.has_non_extra = 1";
     } else if (matchedOnly) {
       filters += " AND (w.metadata_source != 'local' OR w.metadata_locked = 1)";
     }
@@ -1706,28 +1694,30 @@ class MediaLibraryRepository {
         : 'w.title COLLATE NOCASE ASC, w.id ASC';
     final queryStr =
         '''
-      $_workBaseSelectSql
-      WHERE EXISTS (
-        SELECT 1 FROM media_assignments ma
+      WITH work_media AS (
+        SELECT
+          COALESCE(ma.work_id, s.series_id) AS work_id,
+          COUNT(DISTINCT ma.file_id) AS version_count,
+          MAX(CASE WHEN $libraryPlayableFileSql THEN 1 ELSE 0 END) AS is_available,
+          MAX(mf.parse_state != 'extra') AS has_non_extra
+        FROM media_assignments ma
         JOIN media_files mf ON mf.id = ma.file_id
         JOIN media_entries me ON me.id = mf.entry_id
         JOIN media_sources ms ON ms.id = me.source_id
-        WHERE (ms.enabled = 1 OR $libraryOfflineCopySql) AND me.is_directory = 0
-          ${unmatchedOnly ? "AND mf.parse_state != 'extra'" : ''} AND (
-          ma.work_id = w.id OR
-          ma.episode_id IN (
-            SELECT e2.id FROM episodes e2
-            JOIN seasons s2 ON s2.id = e2.season_id
-            WHERE s2.series_id = w.id
-          )
-        )
+        LEFT JOIN episodes e ON e.id = ma.episode_id
+        LEFT JOIN seasons s ON s.id = e.season_id
+        WHERE me.is_directory = 0 AND (ms.enabled = 1 OR $libraryOfflineCopySql)
+          AND mf.parse_state != 'pending'
+        GROUP BY COALESCE(ma.work_id, s.series_id)
       )
-      $filters
+      SELECT w.*, wm.version_count, wm.is_available
+      FROM work_media wm
+      JOIN works w ON w.id = wm.work_id $filters
       ORDER BY $orderBy
       LIMIT ?
     ''';
 
-    return db
+    yield* db
         .customSelect(
           queryStr,
           variables: variables,
@@ -1746,52 +1736,9 @@ class MediaLibraryRepository {
         .map((rows) => rows.map(_workFromRow).toList());
   }
 
-  /// 监视最近添加的媒体作品列表，DB 层级分页。
-  ///
-  /// 按创建时间和 ID 倒序返回已有识别结果，补识别提交后自动更新。
-  Stream<List<LibraryWork>> watchRecentWorks({int limit = 20}) {
-    const queryStr =
-        '''
-      WITH work_media AS (
-        SELECT
-          COALESCE(ma.work_id, s.series_id) AS work_id,
-          COUNT(DISTINCT ma.file_id) AS version_count,
-          MAX(CASE WHEN $libraryPlayableFileSql THEN 1 ELSE 0 END) AS is_available
-        FROM media_assignments ma
-        JOIN media_files mf ON mf.id = ma.file_id
-        JOIN media_entries me ON me.id = mf.entry_id
-        JOIN media_sources ms ON ms.id = me.source_id
-        LEFT JOIN episodes e ON e.id = ma.episode_id
-        LEFT JOIN seasons s ON s.id = e.season_id
-        WHERE me.is_directory = 0 AND (ms.enabled = 1 OR $libraryOfflineCopySql)
-          AND mf.parse_state != 'pending'
-        GROUP BY COALESCE(ma.work_id, s.series_id)
-      )
-      SELECT w.*, wm.version_count, wm.is_available
-      FROM work_media wm
-      JOIN works w ON w.id = wm.work_id
-      ORDER BY w.created_at DESC, w.id DESC
-      LIMIT ?
-    ''';
-
-    return db
-        .customSelect(
-          queryStr,
-          variables: [Variable.withInt(limit)],
-          readsFrom: <TableInfo<Table, dynamic>>{
-            db.works,
-            db.mediaAssignments,
-            db.mediaFiles,
-            db.mediaEntries,
-            db.mediaSources,
-            db.offlineDownloads,
-            db.seasons,
-            db.episodes,
-          },
-        )
-        .watch()
-        .map((rows) => rows.map(_workFromRow).toList());
-  }
+  /// 按创建时间和 ID 倒序监视最近添加的作品。
+  Stream<List<LibraryWork>> watchRecentWorks({int limit = 20}) =>
+      watchWorks(limit: limit, recentlyAdded: true, waitForRecognition: false);
 
   /// 监视指定作品的详情与版本列表。
   Stream<WorkDetails?> watchWorkDetails(int workId) {

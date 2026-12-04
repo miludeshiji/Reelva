@@ -216,6 +216,7 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
     final repo = ref.read(mediaLibraryRepositoryProvider);
     final service = ref.read(metadataServiceProvider);
     final selected = _selected.values.toList();
+    var indexed = false;
     setState(() {
       _matching = true;
       _error = null;
@@ -229,6 +230,7 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
         widget.sourceId,
         selected.map((file) => file.entry).toList(),
       );
+      indexed = true;
       final files = [
         for (final file in selected)
           MatchingFile(
@@ -295,6 +297,7 @@ class _SourceFilesPageState extends ConsumerState<SourceFilesPage> {
         );
       }
     } finally {
+      if (indexed) repo.schedulePendingRecognition();
       if (mounted) setState(() => _matching = false);
     }
   }

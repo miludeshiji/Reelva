@@ -221,7 +221,11 @@ final metadataControllerProvider =
 final libraryWorksProvider = StreamProvider.autoDispose
     .family<List<LibraryWork>, int>((ref, limit) {
       final repo = ref.watch(mediaLibraryRepositoryProvider);
-      return repo.watchWorks(limit: limit, matchedOnly: true);
+      return repo.watchWorks(
+        limit: limit,
+        matchedOnly: true,
+        waitForRecognition: false,
+      );
     });
 
 typedef LibraryWorksFilter = ({
@@ -242,6 +246,7 @@ final filteredLibraryWorksProvider = StreamProvider.autoDispose
         recentlyAdded: filter.recentlyAdded,
         unmatchedOnly: filter.unmatchedOnly,
         matchedOnly: !filter.unmatchedOnly,
+        waitForRecognition: false,
       );
     });
 
