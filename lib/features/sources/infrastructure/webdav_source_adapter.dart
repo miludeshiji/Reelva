@@ -568,7 +568,7 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
     final rootUri = _normalizeRootUri(source.rootLocator);
     final trimmed = idOrLocator.trim();
 
-    if (trimmed.isEmpty ||
+    if (idOrLocator.isEmpty ||
         trimmed == source.rootLocator.trim() ||
         trimmed == rootUri.toString() ||
         '$trimmed/' == rootUri.toString()) {
@@ -587,15 +587,15 @@ class WebDavSourceAdapter implements MediaSourceAdapter, MediaSidecarAdapter {
     }
 
     // 处理服务端绝对路径
-    if (trimmed.startsWith('/')) {
-      final resolved = rootUri.resolve(trimmed);
+    if (idOrLocator.startsWith('/')) {
+      final resolved = rootUri.resolve(idOrLocator);
       _validateContainment(resolved, rootUri);
       return resolved;
     }
 
-    // 处理逻辑相对 ID（保留字面量 % 与 #，绝不对逻辑 ID 再次 decodeComponent）
-    final isTrailingSlash = trimmed.endsWith('/');
-    final relativeSegments = trimmed
+    // 逻辑相对 ID 来自目录清单，保留文件名中的首尾空格、字面量 % 和 #。
+    final isTrailingSlash = idOrLocator.endsWith('/');
+    final relativeSegments = idOrLocator
         .split('/')
         .where((s) => s.isNotEmpty)
         .toList();

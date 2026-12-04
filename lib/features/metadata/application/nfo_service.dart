@@ -136,6 +136,61 @@ class NfoService {
     onError: onError,
   );
 
+  /// 从子目录重试时，补读最近一级包含整剧 NFO 的父目录。
+  Future<NfoDirectoryContext?> inheritedCloudDirectoryContext(
+    MediaSourceConfig source,
+    String directory,
+    List<MediaEntry> entries, {
+    required Future<List<MediaEntry>?> Function(String) readDirectory,
+    void Function(String)? onError,
+  }) async {
+    final adapter = adapters[source.kind];
+    if (adapter is! MediaSidecarAdapter ||
+        _entry(entries, 'tvshow.nfo') != null) {
+      return null;
+    }
+    while (await adapter.parentDirectory(source, directory) != null) {
+      // 父目录可能返回 URL，索引与 NFO 关联仍须使用适配器的条目 ID。
+      final parent = p.posix.dirname(directory);
+      directory = parent == '.' ? source.rootLocator : parent;
+      final parentEntries = await readDirectory(directory);
+      if (parentEntries == null) return null;
+      final show = _entry(parentEntries, 'tvshow.nfo');
+      if (show != null) {
+        return _showContext(
+          source,
+          adapter,
+          directory,
+          parentEntries,
+          show,
+          onError,
+        );
+      }
+    }
+    return null;
+  }
+
+  NfoDirectoryContext _showContext(
+    MediaSourceConfig source,
+    MediaSidecarAdapter adapter,
+    String directory,
+    List<MediaEntry> entries,
+    MediaEntry show,
+    void Function(String)? onError,
+  ) => NfoDirectoryContext(directory, entries, () async {
+    try {
+      final document = await _read(source, adapter, show);
+      if (document.kind != 'tvshow') {
+        throw const MetadataException('tvshow.nfo 类型不正确');
+      }
+      return document;
+    } catch (e, st) {
+      AppLogger.instance.error('读取剧集 NFO 失败', error: e, stackTrace: st);
+      onError?.call('剧集 NFO 读取失败，请检查文件内容或访问权限');
+      return null;
+    }
+  });
+
   Future<NfoDirectoryContext?> _importDirectory(
     MediaSourceConfig source,
     String directory,
@@ -150,19 +205,14 @@ class NfoService {
     var context = inherited;
     final show = _entry(entries, 'tvshow.nfo');
     if (show != null) {
-      context = NfoDirectoryContext(directory, entries, () async {
-        try {
-          final document = await _read(source, adapter, show);
-          if (document.kind != 'tvshow') {
-            throw const MetadataException('tvshow.nfo 类型不正确');
-          }
-          return document;
-        } catch (e, st) {
-          AppLogger.instance.error('读取剧集 NFO 失败', error: e, stackTrace: st);
-          onError?.call('剧集 NFO 读取失败，请检查文件内容或访问权限');
-          return null;
-        }
-      });
+      context = _showContext(
+        source,
+        adapter,
+        directory,
+        entries,
+        show,
+        onError,
+      );
       if (changedEntryIds == null && await context.document == null) {
         return null;
       }

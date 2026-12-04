@@ -130,6 +130,19 @@ final mediaSourcesProvider = StreamProvider<List<MediaSourceConfig>>((ref) {
   return repo.watchSources();
 });
 
+final failedCloudDirectoriesProvider = FutureProvider.autoDispose
+    .family<List<String>, MediaSourceConfig>((ref, source) {
+      final scanning = ref.watch(
+        sourceControllerProvider.select(
+          (scans) => scans[source.id]?.running ?? false,
+        ),
+      );
+      if (scanning) return const [];
+      return ref
+          .watch(mediaLibraryRepositoryProvider)
+          .failedCloudDirectories(source);
+    });
+
 /// 媒体源控制器 Provider，暴露实时扫描进度状态 `Map<int, ScanProgress>`
 final sourceControllerProvider =
     NotifierProvider<SourceController, Map<int, ScanProgress>>(

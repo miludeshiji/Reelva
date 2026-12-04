@@ -305,6 +305,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
   Future<void> deepRefreshSource(int id) =>
       _refreshSource(id, SourceRefreshMode.deep);
 
+  Future<void> retryDirectory(int id, String directoryId) =>
+      _refreshSource(id, SourceRefreshMode.normal, directoryId: directoryId);
+
   Future<void> refreshCloudSources(
     Iterable<MediaSourceConfig> sources,
     SourceRefreshMode mode,
@@ -317,14 +320,18 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     }
   }
 
-  Future<void> _refreshSource(int id, SourceRefreshMode mode) {
+  Future<void> _refreshSource(
+    int id,
+    SourceRefreshMode mode, {
+    String? directoryId,
+  }) {
     final inFlight = _activeScans[id];
     if (inFlight != null) {
       return inFlight;
     }
 
     _cancellations[id] = false;
-    final future = _executeScan(id, mode);
+    final future = _executeScan(id, mode, directoryId);
     _activeScans[id] = future;
     future.whenComplete(() {
       _activeScans.remove(id);
@@ -697,8 +704,13 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     }
   }
 
-  Future<void> _executeScan(int id, SourceRefreshMode mode) async {
+  Future<void> _executeScan(
+    int id,
+    SourceRefreshMode mode,
+    String? directoryId,
+  ) async {
     final watch = Stopwatch()..start();
+    final previousProgress = state[id];
     AppLogger.instance.info('开始扫描：sourceId=$id', module: '扫描');
     _safeSetState(
       (s) => {
@@ -717,6 +729,15 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
     MediaSourceConfig source;
     try {
       source = await repo.getSource(id);
+      if (directoryId != null &&
+          (!source.isCloudSource ||
+              !(await repo.failedCloudDirectories(source))
+                  .contains(directoryId))) {
+        _safeSetState(
+          (s) => {...s, id: previousProgress ?? const ScanProgress()},
+        );
+        return;
+      }
     } catch (e, st) {
       AppLogger.instance.error('获取媒体源配置失败: $id', error: e, stackTrace: st);
       _safeSetState(
@@ -765,10 +786,12 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         .map((e) => e.toLowerCase())
         .toSet();
 
+    final scanRoot = directoryId ?? source.rootLocator;
+    final isSubtreeRetry = scanRoot != source.rootLocator;
     final nfoContexts = <String, NfoDirectoryContext?>{};
     final nfoService = ref.read(nfoServiceProvider);
     final queue = Queue<String>();
-    queue.add(source.rootLocator);
+    queue.add(scanRoot);
     final cloudReads = Queue<Future<_CloudDirectoryRead?>>();
     var stopCloudReads = false;
     bool cloudReadsStopped() => stopCloudReads || _cancellations[id] == true;
@@ -778,8 +801,8 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
       await Future.wait(cloudReads);
     }
 
-    final directoryPaths = <String, List<String>>{source.rootLocator: []};
-    final visitedDirIds = <String>{source.rootLocator};
+    final directoryPaths = <String, List<String>>{scanRoot: []};
+    final visitedDirIds = <String>{scanRoot};
     int visitedCount = 0;
     int videoCount = 0;
     int failedDirectories = 0;
@@ -839,7 +862,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
                   'credential_not_found',
                   'credential_corrupt',
                 }.contains(code)) {
-              Error.throwWithStackTrace(error, stackTrace);
+              if (!isSubtreeRetry) Error.throwWithStackTrace(error, stackTrace);
+              await drainCloudReads();
+              break;
             }
             failedDirectories++;
             AppLogger.instance.warning(
@@ -916,7 +941,7 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         }
         if (_cancellations[id] != true) {
           final NfoDirectoryContext? context;
-          final inherited = nfoContexts.remove(currentDirId);
+          var inherited = nfoContexts.remove(currentDirId);
           if (source.isCloudSource) {
             final changed = await repo.reconcileCloudDirectory(
               source,
@@ -926,6 +951,36 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             );
             batch.clear();
             if (_cancellations[id] == true) break;
+            if (isSubtreeRetry &&
+                currentDirId == scanRoot &&
+                (changed.isNotEmpty || childDirectories.isNotEmpty)) {
+              inherited = await nfoService.inheritedCloudDirectoryContext(
+                source,
+                currentDirId,
+                directoryEntries,
+                readDirectory: (parent) async {
+                  final read = await _queueCloudDirectoryRead(
+                    source,
+                    adapter,
+                    parent,
+                    cloudReadsStopped,
+                  );
+                  if (read?.failure case (final error, final stackTrace)) {
+                    AppLogger.instance.warning(
+                      '重试扫描时读取父目录元数据失败',
+                      module: '扫描',
+                      error: error,
+                      stackTrace: stackTrace,
+                    );
+                    reportNfoError('读取父目录 NFO 失败，请检查网络或目录权限');
+                    return null;
+                  }
+                  return read?.entries;
+                },
+                onError: reportNfoError,
+              );
+              if (_cancellations[id] == true) break;
+            }
             context = adapter is MediaSidecarAdapter
                 ? await nfoService.refreshCloudDirectory(
                     source,
@@ -984,6 +1039,10 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         batch.clear();
       }
 
+      if (isSubtreeRetry) {
+        failedDirectories = (await repo.failedCloudDirectories(source)).length;
+      }
+
       if (_cancellations[id] == true) {
         _safeSetState(
           (s) => {
@@ -999,13 +1058,20 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
         return;
       }
 
-      final String? partialError;
-      if (failedDirectories > 0) {
-        partialError = '部分完成，$failedDirectories 个目录待重试';
-        await repo.failScan(id, partialError);
+      // 单目录重试完成后，原先中断整源扫描的错误仍需整源刷新来确认恢复。
+      final error =
+          isSubtreeRetry && !ScanProgress.isPartialError(source.errorMessage)
+          ? source.errorMessage
+          : null;
+      final scanError =
+          error ??
+          (failedDirectories > 0
+              ? ScanProgress.partialErrorMessage(failedDirectories)
+              : null);
+      if (scanError != null) {
+        await repo.failScan(id, scanError);
         await repo.recognizePendingFiles();
       } else {
-        partialError = null;
         await repo.finishScan(
           id,
           scanId,
@@ -1024,9 +1090,9 @@ class SourceController extends Notifier<Map<int, ScanProgress>> {
             cancelled: false,
             visited: visitedCount,
             videos: videoCount,
-            failedDirectories: failedDirectories,
-            error: partialError,
-            clearError: partialError == null,
+            failedDirectories: error == null ? failedDirectories : 0,
+            error: scanError,
+            clearError: scanError == null,
           ),
         },
       );

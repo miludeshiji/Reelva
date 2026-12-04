@@ -3,6 +3,14 @@ import 'package:flutter/foundation.dart';
 /// 扫描进度状态对象
 @immutable
 class ScanProgress {
+  static const _partialErrorPrefix = '部分完成，';
+
+  static String partialErrorMessage(int count) =>
+      '$_partialErrorPrefix$count 个目录待重试';
+
+  static bool isPartialError(String? error) =>
+      error?.startsWith(_partialErrorPrefix) ?? false;
+
   const ScanProgress({
     this.visited = 0,
     this.videos = 0,

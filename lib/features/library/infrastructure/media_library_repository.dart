@@ -806,6 +806,37 @@ class MediaLibraryRepository {
     });
   }
 
+  /// 读取仍在源索引中的失败目录，包括媒体源根目录。
+  Future<List<String>> failedCloudDirectories(MediaSourceConfig source) async {
+    final prefix = _cloudDirectoryKey(source.id, '');
+    final rootPath = _cloudDirectoryPath(source, source.rootLocator);
+    final path = 'substr(state.key, ${prefix.length + 1})';
+    final rows = await db
+        .customSelect(
+          '''
+      SELECT $path AS directory_id
+      FROM sync_state AS state
+      WHERE state.key GLOB ? AND json_extract(state.value, '\$.error') IS NOT NULL
+        AND (state.key = ? OR EXISTS (
+          SELECT 1 FROM media_entries AS entry
+          WHERE entry.source_id = ? AND entry.external_entry_id = $path
+            AND entry.is_directory = 1 AND entry.available = 1
+        ))
+      ORDER BY state.key
+      ''',
+          variables: [
+            Variable('$prefix*'),
+            Variable('$prefix$rootPath'),
+            Variable(source.id),
+          ],
+        )
+        .get();
+    return rows.map((row) {
+      final directory = row.read<String>('directory_id');
+      return directory == rootPath ? source.rootLocator : directory;
+    }).toList();
+  }
+
   /// 仅对已经完整读取的父目录合并增删，避免未读到的子树被整体标记离线。
   Future<Set<String>> reconcileCloudDirectory(
     MediaSourceConfig source,

@@ -381,9 +381,11 @@ class _ScanSummary extends StatelessWidget {
         visited += progress.visited;
         videos += progress.videos;
       } else {
-        if ((progress?.failedDirectories ?? 0) > 0) {
+        final error = progress?.error ?? source.errorMessage;
+        if ((progress?.failedDirectories ?? 0) > 0 ||
+            ScanProgress.isPartialError(error)) {
           partial++;
-        } else if ((progress?.error ?? source.errorMessage) != null) {
+        } else if (error != null) {
           errors++;
         }
         if (progress?.cancelled ?? false) cancelled++;
@@ -504,7 +506,19 @@ class _SourceCard extends ConsumerWidget {
     final colorScheme = theme.colorScheme;
     final isScanning = progress?.running ?? false;
     final activeError = progress?.error ?? source.errorMessage;
-    final partial = (progress?.failedDirectories ?? 0) > 0;
+    final partial =
+        (progress?.failedDirectories ?? 0) > 0 ||
+        ScanProgress.isPartialError(activeError);
+    final failedDirectories =
+        source.enabled && source.isCloudSource && !isScanning
+        ? ref.watch(failedCloudDirectoriesProvider(source)).asData?.value ??
+              const <String>[]
+        : const <String>[];
+    final warning =
+        activeError ??
+        (failedDirectories.isNotEmpty
+            ? ScanProgress.partialErrorMessage(failedDirectories.length)
+            : null);
     final cloudDriver = source.kind == 'openlist'
         ? ref.watch(_cloudDriverProvider(source.rootLocator)).asData?.value
         : null;
@@ -753,7 +767,7 @@ class _SourceCard extends ConsumerWidget {
               style: const TextStyle(color: ReelvaDesign.muted, fontSize: 11),
             ),
           ],
-          if (activeError != null) ...[
+          if (warning != null) ...[
             const SizedBox(height: ReelvaDesign.space8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -781,13 +795,32 @@ class _SourceCard extends ConsumerWidget {
                           ),
                         ),
                         Text(
-                          activeError,
+                          warning,
                           key: Key('source_error_text_${source.id}'),
                           style: TextStyle(
                             color: colorScheme.error,
                             fontSize: 11,
                           ),
                         ),
+                        for (final directoryId in failedDirectories)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _failedDirectoryPath(directoryId),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => _refresh(
+                                  context,
+                                  ref,
+                                  directoryId: directoryId,
+                                ),
+                                child: const Text('重试'),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -800,14 +833,27 @@ class _SourceCard extends ConsumerWidget {
     );
   }
 
+  String _failedDirectoryPath(String directoryId) {
+    if (directoryId == source.rootLocator) return '/（媒体源根目录）';
+    if (source.kind != 'smb') return '/$directoryId';
+    final base = Uri.parse(source.rootLocator).pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .skip(1)
+        .join('/');
+    return base.isEmpty ? directoryId : directoryId.substring(base.length + 1);
+  }
+
   Future<void> _refresh(
     BuildContext context,
     WidgetRef ref, {
     bool deep = false,
+    String? directoryId,
   }) async {
     final controller = ref.read(sourceControllerProvider.notifier);
     try {
-      if (deep) {
+      if (directoryId != null) {
+        await controller.retryDirectory(source.id, directoryId);
+      } else if (deep) {
         await controller.deepRefreshSource(source.id);
       } else {
         await controller.refreshSource(source.id);
